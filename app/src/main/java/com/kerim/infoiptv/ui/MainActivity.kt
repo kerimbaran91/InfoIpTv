@@ -165,7 +165,7 @@ class MainActivity : AppCompatActivity() {
         loadJob = lifecycleScope.launch {
             try {
                 try { InfoApp.store.expDate = Xtream.login(acc) } catch (e: Exception) { if (e.message?.contains("falsch") == true) throw e }
-                val l = Xtream.loadNew(acc, InfoApp.store.hideAdult, InfoApp.store)
+                val l = Xtream.loadNew(this@MainActivity, acc, InfoApp.store.hideAdult, InfoApp.store)
                 Xtream.saveCache(this@MainActivity, l)
                 Data.loading = false
                 Data.lists = l

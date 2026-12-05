@@ -107,10 +107,50 @@ object Xtream {
             }
     }
 
-    suspend fun loadNew(a: Account, hideAdult: Boolean, st: Store): Lists = coroutineScope {
+    suspend fun loadNew(ctx: Context, a: Account, hideAdult: Boolean, st: Store): Lists = coroutineScope {
         val m = async(Dispatchers.IO) { newest(a, false, hideAdult, st.trCats(false)) }
         val s = async(Dispatchers.IO) { newest(a, true, hideAdult, st.trCats(true)) }
-        Lists(m.await(), s.await())
+        Lists(onlyTurkish(ctx, a, m.await()), s.await())
+    }
+
+    // ------------------------------------------------------------ country check (no dubbed foreign films)
+
+    private val trCountry = Regex("t[üu]rk|turkey|t[üu]rkiye|\\btr\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * Turkish films: keep only those made in Turkey (country from the film details).
+     * Films without country information stay. Countries are remembered, so only new films are checked.
+     */
+    private suspend fun onlyTurkish(ctx: Context, a: Account, movies: List<Item>): List<Item> = withContext(Dispatchers.IO) {
+        val f = File(ctx.filesDir, "countries.json")
+        val known = try { JSONObject(f.readText()) } catch (e: Exception) { JSONObject() }
+        val tr = movies.filter { it.lang == "tr" && !it.ep }
+        val todo = tr.filter { !known.has(it.id.toString()) }
+        // 6 at a time, so the server is not flooded
+        todo.chunked(6).forEach { chunk ->
+            coroutineScope {
+                chunk.map { it ->
+                    async {
+                        val c = try {
+                            get(api(a, "get_vod_info", "&vod_id=${it.id}")).use { r ->
+                                val info = JSONObject(r.body!!.string()).optJSONObject("info")
+                                (info?.optString("country") ?: "").trim().let { s -> if (s == "null") "" else s }
+                            }
+                        } catch (e: Exception) { null }
+                        if (c != null) synchronized(known) { known.put(it.id.toString(), c) }
+                    }
+                }.forEach { it.await() }
+            }
+        }
+        try { f.writeText(known.toString()) } catch (_: Exception) {}
+        var kept = 0
+        movies.filter { m ->
+            if (m.lang != "tr" || m.ep) true
+            else {
+                val c = known.optString(m.id.toString(), "")
+                (c.isBlank() || trCountry.containsMatchIn(c)) && kept++ < LIMIT
+            }
+        }
     }
 
     private val adultRx = Regex("(xxx|adult|18\\+|\\+18|porn|erotik|for adults)", RegexOption.IGNORE_CASE)
@@ -124,7 +164,10 @@ object Xtream {
 
     /** Turkish categories that are shown: the user's choice, or all TR categories */
     fun trAllowed(cats: Map<String, String>, chosen: Set<String>?): Set<String> =
-        chosen ?: trCategories(cats).keys
+        chosen ?: trCategories(cats).filterValues { !dubRx.containsMatchIn(it.uppercase(java.util.Locale.ROOT)) }.keys
+
+    /** Turkish-dubbed / subtitled foreign films */
+    private val dubRx = Regex("DUBLAJ|YABANCI|ALTYAZI|HOLLYWOOD|\\bDUB\\b|DUBBED")
 
     private val seriesCat = Regex("D[İI]Z[İI]|SER[İI]E|SERIEN|STAFFEL|SEZON|7/24")
 
@@ -211,12 +254,13 @@ object Xtream {
             }
         }
         val out = ArrayList<Item>()
-        for (heap in heaps.values) {
+        for ((key, heap) in heaps) {
             // Provider without dates: the highest IDs are the newest
             val sorted = if (anyDate) heap.sortedWith(cmp).reversed() else heap.sortedByDescending { it.id }
             val seen = HashSet<String>()
             sorted.filter { seen.add(Titles.norm(if (it.ep || it.series) Titles.show(it.name) else Titles.display(it.name))) }
-                .take(LIMIT).let { out.addAll(it) }
+                // Turkish films: more candidates, the country check removes dubbed foreign ones afterwards
+                .take(if (!series && key == "tr") LIMIT * 2 else LIMIT).let { out.addAll(it) }
         }
         return out
     }
