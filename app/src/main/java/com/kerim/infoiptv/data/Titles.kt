@@ -1,0 +1,41 @@
+package com.kerim.infoiptv.data
+
+import java.text.Normalizer
+
+object Titles {
+    private val prefix = Regex("^\\s*(?:[|\\[(]\\s*[A-Za-z0-9+]{1,6}\\s*[|\\])]\\s*|[A-Z]{2,4}\\s*[-|]\\s+)+")
+    private val tags = Regex("\\b(4K|UHD|FHD|HD|SD|HEVC|H\\.?265|1080p|720p|2160p|MULTI|MULTISUB|DUAL|SUB|OMU|DE|GER|GERMAN|DEU|EN|ENG|TR)\\b", RegexOption.IGNORE_CASE)
+    private val brackets = Regex("[\\[(][^\\])]*[\\])]")
+    private val year = Regex("\\b(19|20)\\d\\d\\b")
+
+    /**
+     * Title as people would type it: "|DE| Avatar: The Way of Water (2022) 4K" → "Avatar: The Way of Water".
+     * Shown on screen and typed into the TiviMate search.
+     */
+    fun display(raw: String): String {
+        var s = raw.replace(prefix, "")
+        s = s.replace(brackets, " ")
+        s = s.replace(tags, " ")
+        s = s.replace(Regex("\\s+-\\s*$"), "")
+        // a trailing release year goes ("Dune 2021"), a year that is part of the title stays ("Blade Runner 2049")
+        Regex("\\s[-–]?\\s*((?:19|20)\\d\\d)\\s*$").find(s)?.let { m ->
+            if (m.groupValues[1].toInt() <= 2030) s = s.substring(0, m.range.first)
+        }
+        s = s.replace(Regex("\\s{2,}"), " ").trim().trim('-', '|', ' ', ':')
+        return s.ifBlank { raw.trim() }
+    }
+
+    fun year(raw: String): String = year.find(raw)?.value ?: ""
+
+    /** What goes into the search field: the main title without subtitle extras, max. 40 chars */
+    fun query(raw: String): String {
+        val d = display(raw)
+        return if (d.length <= 40) d else d.substring(0, 40).substringBeforeLast(' ')
+    }
+
+    /** For comparing: lower case, no accents/punctuation */
+    fun norm(s: String): String {
+        val n = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+        return n.replace("ß", "ss").replace(Regex("[^a-z0-9]+"), " ").trim()
+    }
+}

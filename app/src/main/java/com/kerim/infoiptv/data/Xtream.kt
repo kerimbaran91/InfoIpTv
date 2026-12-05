@@ -1,0 +1,263 @@
+package com.kerim.infoiptv.data
+
+import android.content.Context
+import android.util.JsonReader
+import android.util.JsonToken
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.URLEncoder
+import java.util.PriorityQueue
+import java.util.concurrent.TimeUnit
+
+/** One movie or series in the "new" lists */
+data class Item(
+    val series: Boolean,
+    val id: Int,
+    val name: String,
+    val cover: String,
+    /** Unix seconds when added (movies) or last changed (series); 0 = unknown */
+    val added: Long,
+    val rating: String,
+    val category: String
+) {
+    fun toJson() = JSONObject().put("s", series).put("id", id).put("n", name).put("c", cover)
+        .put("a", added).put("r", rating).put("g", category)
+
+    companion object {
+        fun fromJson(o: JSONObject) = Item(o.optBoolean("s"), o.optInt("id"), o.optString("n"),
+            o.optString("c"), o.optLong("a"), o.optString("r"), o.optString("g"))
+    }
+}
+
+/** Details loaded when a title is opened */
+data class Details(
+    val plot: String,
+    val genre: String,
+    val year: String,
+    val duration: String,
+    val cast: String,
+    val director: String,
+    val rating: String,
+    val backdrop: String,
+    val trailer: String,      // YouTube video id or ""
+    val extra: String         // series: "3 Staffeln · 24 Folgen"
+)
+
+class NotXtream : Exception("Kein Xtream-Zugang")
+
+object Xtream {
+    const val LIMIT = 120
+
+    val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .followRedirects(true).followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    private fun api(a: Account, action: String?, extra: String = ""): String =
+        "${a.base()}/player_api.php?username=${enc(a.user)}&password=${enc(a.pass)}" +
+            (if (action != null) "&action=$action" else "") + extra
+
+    private fun get(url: String): Response {
+        val r = http.newCall(Request.Builder().url(url).header("User-Agent", Store.UA).build()).execute()
+        if (!r.isSuccessful) { val c = r.code; r.close(); throw Exception("Server antwortet mit Fehler $c") }
+        return r
+    }
+
+    /** Checks the login. Returns the expiry date (unix seconds, 0 = unlimited/unknown). */
+    suspend fun login(a: Account): Long = withContext(Dispatchers.IO) {
+        get(api(a, null)).use { r ->
+            val body = r.body!!.string()
+            val o = try { JSONObject(body) } catch (e: Exception) { throw NotXtream() }
+            val ui = o.optJSONObject("user_info") ?: throw NotXtream()
+            if (ui.optInt("auth", 1) == 0) throw Exception("Benutzername oder Passwort falsch")
+            ui.optString("exp_date").toLongOrNull() ?: 0L
+        }
+    }
+
+    // ------------------------------------------------------------ lists
+
+    class Lists(val movies: List<Item>, val series: List<Item>)
+
+    suspend fun loadNew(a: Account, hideAdult: Boolean): Lists = coroutineScope {
+        val m = async(Dispatchers.IO) { newest(a, false, hideAdult) }
+        val s = async(Dispatchers.IO) { newest(a, true, hideAdult) }
+        Lists(m.await(), s.await())
+    }
+
+    private val adultRx = Regex("(xxx|adult|18\\+|\\+18|porn|erotik|for adults)", RegexOption.IGNORE_CASE)
+
+    private fun categories(a: Account, series: Boolean): Map<String, String> {
+        val map = HashMap<String, String>()
+        try {
+            get(api(a, if (series) "get_series_categories" else "get_vod_categories")).use { r ->
+                val arr = JSONArray(r.body!!.string())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    map[o.optString("category_id")] = o.optString("category_name")
+                }
+            }
+        } catch (e: Exception) { }
+        return map
+    }
+
+    /**
+     * Streams the (often huge) list with a JsonReader and keeps only the newest [LIMIT] entries,
+     * so even lists with 50 000 films fit easily into the 2 GB of the TV stick.
+     */
+    private fun newest(a: Account, series: Boolean, hideAdult: Boolean): List<Item> {
+        val cats = categories(a, series)
+        val idKey = if (series) "series_id" else "stream_id"
+        val imgKey = if (series) "cover" else "stream_icon"
+        val dateKey = if (series) "last_modified" else "added"
+        // min-heap on (added, id): the oldest of the kept items is on top
+        val cmp = compareBy<Item>({ it.added }, { it.id })
+        val heap = PriorityQueue(LIMIT + 1, cmp)
+        var anyDate = false
+
+        get(api(a, if (series) "get_series" else "get_vod_streams")).use { r ->
+            val rd = JsonReader(r.body!!.charStream().buffered(65536))
+            rd.isLenient = true
+            if (rd.peek() != JsonToken.BEGIN_ARRAY) return emptyList()
+            rd.beginArray()
+            while (rd.hasNext()) {
+                if (rd.peek() != JsonToken.BEGIN_OBJECT) { rd.skipValue(); continue }
+                var name = ""; var id = 0; var img = ""; var date = 0L; var rating = ""; var cat = ""
+                rd.beginObject()
+                while (rd.hasNext()) {
+                    when (rd.nextName()) {
+                        "name" -> name = str(rd)
+                        idKey -> id = str(rd).toIntOrNull() ?: 0
+                        imgKey -> img = str(rd)
+                        dateKey -> date = str(rd).toLongOrNull() ?: 0L
+                        "rating" -> rating = str(rd)
+                        "category_id" -> cat = str(rd)
+                        else -> rd.skipValue()
+                    }
+                }
+                rd.endObject()
+                if (id == 0 || name.isBlank()) continue
+                val catName = cats[cat] ?: ""
+                if (hideAdult && (adultRx.containsMatchIn(catName) || adultRx.containsMatchIn(name))) continue
+                if (date > 0) anyDate = true
+                heap.add(Item(series, id, name.trim(), img, date, rating, catName))
+                if (heap.size > LIMIT) heap.poll()
+            }
+        }
+        // Provider without dates: the highest IDs are the newest (heap then sorted by id only)
+        val list = heap.toMutableList()
+        return if (anyDate) list.sortedWith(cmp).reversed()
+        else list.sortedByDescending { it.id }
+    }
+
+    private fun str(rd: JsonReader): String = when (rd.peek()) {
+        JsonToken.NULL -> { rd.nextNull(); "" }
+        JsonToken.STRING, JsonToken.NUMBER -> rd.nextString()
+        JsonToken.BOOLEAN -> rd.nextBoolean().toString()
+        else -> { rd.skipValue(); "" }
+    }
+
+    // ------------------------------------------------------------ details
+
+    suspend fun details(a: Account, it: Item): Details = withContext(Dispatchers.IO) {
+        val url = if (it.series) api(a, "get_series_info", "&series_id=${it.id}")
+                  else api(a, "get_vod_info", "&vod_id=${it.id}")
+        get(url).use { r ->
+            val o = JSONObject(r.body!!.string())
+            val info = o.optJSONObject("info") ?: JSONObject()
+            var extra = ""
+            if (it.series) {
+                val eps = o.optJSONObject("episodes")
+                if (eps != null) {
+                    var seasons = 0; var count = 0
+                    eps.keys().forEach { k -> seasons++; count += eps.optJSONArray(k)?.length() ?: 0 }
+                    if (seasons > 0) extra = "$seasons ${if (seasons == 1) "Staffel" else "Staffeln"} · $count Folgen"
+                } else {
+                    // some servers send episodes as an array of arrays
+                    val arr = o.optJSONArray("episodes")
+                    if (arr != null && arr.length() > 0) {
+                        var count = 0
+                        for (i in 0 until arr.length()) count += arr.optJSONArray(i)?.length() ?: 0
+                        extra = "${arr.length()} ${if (arr.length() == 1) "Staffel" else "Staffeln"} · $count Folgen"
+                    }
+                }
+            }
+            val backdrop = when (val b = info.opt("backdrop_path")) {
+                is JSONArray -> b.optString(0)
+                is String -> b
+                else -> ""
+            }.ifBlank { info.optString("cover_big") }
+            Details(
+                plot = info.optString("plot").ifBlank { info.optString("description") }.clean(),
+                genre = info.optString("genre").clean(),
+                year = Regex("(19|20)\\d\\d").find(
+                    info.optString("releasedate") + " " + info.optString("releaseDate") + " " + info.optString("release_date")
+                )?.value ?: "",
+                duration = info.optString("duration").clean().let { d ->
+                    // "01:52:00" → "1 Std. 52 Min."
+                    val p = d.split(":")
+                    if (p.size == 3 && p.all { s -> s.toIntOrNull() != null }) {
+                        val h = p[0].toInt(); val m = p[1].toInt()
+                        if (h > 0) "$h Std. $m Min." else "$m Min."
+                    } else d
+                },
+                cast = info.optString("cast").ifBlank { info.optString("actors") }.clean(),
+                director = info.optString("director").clean(),
+                rating = info.optString("rating").ifBlank { it.rating }.clean(),
+                backdrop = backdrop,
+                trailer = youtubeId(info.optString("youtube_trailer")),
+                extra = extra
+            )
+        }
+    }
+
+    private fun String.clean(): String = trim().let { if (it == "null" || it == "0" || it == "N/A") "" else it }
+
+    /** "dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "youtu.be/…" → id */
+    fun youtubeId(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty() || s == "null") return ""
+        Regex("(?:v=|youtu\\.be/|embed/|shorts/)([A-Za-z0-9_-]{11})").find(s)?.let { return it.groupValues[1] }
+        return if (Regex("[A-Za-z0-9_-]{11}").matches(s)) s else ""
+    }
+
+    // ------------------------------------------------------------ cache
+
+    private fun cacheFile(ctx: Context) = File(ctx.filesDir, "lists.json")
+
+    fun saveCache(ctx: Context, l: Lists) {
+        try {
+            val o = JSONObject()
+                .put("m", JSONArray().apply { l.movies.forEach { put(it.toJson()) } })
+                .put("s", JSONArray().apply { l.series.forEach { put(it.toJson()) } })
+                .put("t", System.currentTimeMillis())
+            val tmp = File(ctx.filesDir, "lists.tmp")
+            tmp.writeText(o.toString())
+            tmp.renameTo(cacheFile(ctx))
+        } catch (e: Exception) { }
+    }
+
+    fun loadCache(ctx: Context): Lists? = try {
+        val f = cacheFile(ctx)
+        if (!f.exists()) null else {
+            val o = JSONObject(f.readText())
+            fun arr(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { Item.fromJson(a.getJSONObject(it)) } } ?: emptyList()
+            Lists(arr("m"), arr("s"))
+        }
+    } catch (e: Exception) { null }
+
+    fun clearCache(ctx: Context) { cacheFile(ctx).delete() }
+}

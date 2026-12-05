@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">Öffnet TiviMate und sucht dort automatisch den Film oder die Serie, die du in Info IpTv ausgewählt hast. Der Dienst wird nur aktiv, wenn du in Info IpTv auf „In TiviMate öffnen“ drückst, und liest nichts anderes mit.</string>
+</resources>
