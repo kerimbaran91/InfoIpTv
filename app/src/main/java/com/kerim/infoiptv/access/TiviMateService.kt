@@ -45,7 +45,7 @@ class TiviMateService : AccessibilityService() {
         var relaunched = false
         var enterSent = false
         var seenTivi = false
-        var lefts = 0
+        var firstSeen = 0L
         val tried = HashSet<String>()     // search entries that were clicked without effect
         var lastClickSig: String? = null
         var lastClickAt = 0L
@@ -104,7 +104,7 @@ class TiviMateService : AccessibilityService() {
             }
             return
         }
-        if (!r.seenTivi) log("TiviMate vorne  |  ${summary(root)}")
+        if (!r.seenTivi) { r.firstSeen = now; log("TiviMate vorne  |  ${summary(root)}") }
         r.seenTivi = true
 
         when (r.phase) {
@@ -116,31 +116,35 @@ class TiviMateService : AccessibilityService() {
                     log("Suchfeld gefunden, Text eingegeben")
                     return
                 }
-                if (now - r.lastAction < 1400) return
+                // give TiviMate time to start before doing anything
+                if (now - r.firstSeen < 1800 || now - r.lastAction < 1500) return
+                // TiviMate starts in the full-screen picture: first press Back once (as with the remote)
+                if (r.backs == 0) {
+                    r.backs++; r.lastAction = now
+                    snapshot = compact(root)
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    log("Zurück gedrückt  |  vorher: ${summary(root)}")
+                    return
+                }
                 // last click did not open the search: never click that entry again
                 r.lastClickSig?.let { if (now - r.lastClickAt > 1300) { r.tried.add(it); r.lastClickSig = null; log("Klick ohne Wirkung – Eintrag wird übersprungen") } }
                 val entry = findSearchEntry(root, r.tried)
                 if (entry != null) {
                     r.lastAction = now
-                    val sig = sig(entry)
                     entry.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                     val ok = entry.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    r.lastClickSig = sig; r.lastClickAt = now
+                    r.lastClickSig = sig(entry); r.lastClickAt = now
                     log("Suche angeklickt (${describe(entry)}) ok=$ok")
                     return
                 }
-                // open the TiviMate side menu with "left" (Android 13+)
-                if (Build.VERSION.SDK_INT >= 33 && r.lefts < 3) {
-                    r.lefts++; r.lastAction = now
-                    performGlobalAction(GLOBAL_ACTION_DPAD_LEFT)
-                    log("Keine Suche sichtbar → Links (${r.lefts})  |  ${summary(root)}")
-                    return
-                }
-                if (r.backs < 3 && now - r.started > 1200) {
-                    r.backs++; r.lastAction = now; r.lefts = 0
+                if (r.backs < 2 && now - r.lastAction > 2500) {
+                    r.backs++; r.lastAction = now
                     snapshot = compact(root)
                     performGlobalAction(GLOBAL_ACTION_BACK)
-                    log("Keine Suche sichtbar → Zurück (${r.backs})  |  ${summary(root)}")
+                    log("Keine Suche sichtbar → noch einmal Zurück  |  ${summary(root)}")
+                } else if (now - r.lastAction > 2500 && r.lastClickSig == null) {
+                    snapshot = compact(root)
+                    finish(false, "Suche in TiviMate nicht gefunden")
                 }
             }
             1 -> {
@@ -154,7 +158,7 @@ class TiviMateService : AccessibilityService() {
                 }
                 val hit = bestResult(root, r)
                 if (hit != null) {
-                    val target = clickable(hit) ?: hit
+                    val target = (clickable(hit) ?: hit).let { t -> val rc = Rect(); t.getBoundsInScreen(rc); if (tooBig(rc)) hit else t }
                     target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                     if (InfoApp.store.autoOpen) {
                         val ok = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -240,10 +244,17 @@ class TiviMateService : AccessibilityService() {
             if (!target.isVisibleToUser || !target.isEnabled) continue
             val rc = Rect(); target.getBoundsInScreen(rc)
             if (rc.width() <= 1 || rc.height() <= 1) continue
+            // never "click" the whole picture (that is the same as pressing OK in the live picture)
+            if (tooBig(rc)) continue
             if (sig(target) in tried) continue
             return target
         }
         return null
+    }
+
+    private fun tooBig(rc: Rect): Boolean {
+        val dm = resources.displayMetrics
+        return rc.width().toLong() * rc.height() > dm.widthPixels.toLong() * dm.heightPixels / 4
     }
 
     /** One line: what is on the TiviMate screen right now (for the protocol) */
@@ -381,6 +392,27 @@ class TiviMateService : AccessibilityService() {
             val list = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
             val me = ComponentName(ctx, TiviMateService::class.java)
             return list.split(':').any { ComponentName.unflattenFromString(it) == me }
+        }
+
+        /**
+         * Switches the service on by itself (also after every update) – works once the app got
+         * WRITE_SECURE_SETTINGS via: adb shell pm grant com.kerim.infoiptv android.permission.WRITE_SECURE_SETTINGS
+         */
+        fun canSelfEnable(ctx: Context) =
+            ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        fun selfEnable(ctx: Context): Boolean {
+            if (isEnabled(ctx) || !canSelfEnable(ctx)) return isEnabled(ctx)
+            return try {
+                val me = ComponentName(ctx, TiviMateService::class.java).flattenToString()
+                val cur = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                    ?.split(':')?.filter { it.isNotBlank() && it != "null" && ComponentName.unflattenFromString(it)?.packageName != ctx.packageName }
+                    ?: emptyList()
+                Settings.Secure.putString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, (cur + me).joinToString(":"))
+                Settings.Secure.putInt(ctx.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+                log("Bedienungshilfe selbst eingeschaltet")
+                true
+            } catch (e: Exception) { log("Selbst einschalten fehlgeschlagen: ${e.message}"); false }
         }
 
         fun launchTiviMate(ctx: Context): Boolean {

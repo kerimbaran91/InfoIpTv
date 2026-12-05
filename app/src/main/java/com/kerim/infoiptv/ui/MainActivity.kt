@@ -106,6 +106,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshHeader() {
+        TiviMateService.selfEnable(this)
         val st = InfoApp.store
         abo.text = buildString {
             if (st.expDate > 0) append("Abo gültig bis ${date(st.expDate)}")

@@ -22,7 +22,10 @@ object Access {
                 "2. „Info IpTv – TiviMate-Suche“ auswählen.\n" +
                 "3. Einschalten und mit „OK“ bzw. „Zulassen“ bestätigen.\n" +
                 "4. Zweimal Zurück drücken.\n\n" +
-                "Ist der Eintrag ausgegraut („Eingeschränkte Einstellung“)? Dann zuerst unter Einstellungen → Apps → Info IpTv im Menü „Eingeschränkte Einstellungen zulassen“ wählen."
+                "Springt der Schalter sofort wieder auf aus? Dann einmalig per ADB:\n" +
+                "adb shell appops set com.kerim.infoiptv ACCESS_RESTRICTED_SETTINGS allow\n" +
+                "adb shell pm grant com.kerim.infoiptv android.permission.WRITE_SECURE_SETTINGS\n" +
+                "Danach schaltet Info IpTv die Suche selbst ein – auch nach Updates."
             )
             .setPositiveButton("Bedienungshilfen öffnen") { _, _ -> openSettings(act) }
             .setNeutralButton("App-Info") { _, _ ->
@@ -46,6 +49,7 @@ object Access {
         if (!TiviMateService.isInstalled(act)) {
             Toast.makeText(act, "TiviMate ist nicht installiert.", Toast.LENGTH_LONG).show(); return
         }
+        TiviMateService.selfEnable(act)
         if (!TiviMateService.isEnabled(act)) { guide(act); return }
         if (!TiviMateService.open(act, item))
             Toast.makeText(act, "TiviMate konnte nicht geöffnet werden.", Toast.LENGTH_LONG).show()
