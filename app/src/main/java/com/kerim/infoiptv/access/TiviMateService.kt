@@ -47,6 +47,7 @@ class TiviMateService : AccessibilityService() {
         var seenTivi = false
         var firstSeen = 0L
         var lefts = 0
+        var rights = 0
         val tried = HashSet<String>()     // search entries that were clicked without effect
         var lastClickSig: String? = null
         var lastClickAt = 0L
@@ -119,6 +120,27 @@ class TiviMateService : AccessibilityService() {
                 }
                 // give TiviMate time to start / react before the next step
                 if (now - r.firstSeen < 1800 || now - r.lastAction < 1300) return
+
+                // Search screen is open, but the microphone is selected: one step right to the keyboard field
+                if (onSearchScreen(root)) {
+                    if (Build.VERSION.SDK_INT >= 33 && r.rights < 2) {
+                        r.rights++; r.lastAction = now
+                        performGlobalAction(GLOBAL_ACTION_DPAD_RIGHT)
+                        log("Suche offen (Mikrofon) → Rechts (${r.rights})")
+                        return
+                    }
+                    // older Android or field still hidden: write into the field directly
+                    val hidden = anyEdit(root)
+                    if (hidden != null) {
+                        typeInto(hidden, r.query)
+                        r.phase = 1; r.typedAt = now; r.typeCount++
+                        log("Text direkt ins Suchfeld geschrieben")
+                        return
+                    }
+                    snapshot = compact(root)
+                    finish(false, "Tastatur-Feld der Suche nicht erreicht")
+                    return
+                }
 
                 // Way in TiviMate (from the full-screen picture):
                 // Back → guide, Back → categories, Back → side menu opens with "Suchen" (focus on "TV"),
@@ -242,6 +264,19 @@ class TiviMateService : AccessibilityService() {
     private fun sig(n: AccessibilityNodeInfo): String {
         val rc = Rect(); n.getBoundsInScreen(rc)
         return "${n.className}|${n.viewIdResourceName}|${n.text}|${n.contentDescription}|${rc.toShortString()}"
+    }
+
+    /** TiviMate search screen (leanback search bar with microphone) */
+    private fun onSearchScreen(root: AccessibilityNodeInfo): Boolean = all(root).any { n ->
+        n.viewIdResourceName?.contains("lb_search") == true ||
+            n.text?.toString()?.contains("Zum Suchen sprechen") == true ||
+            n.contentDescription?.toString()?.let { d -> d.contains("Sprachsuche") || d.contains("Zum Suchen sprechen") || d.contains("Voice", true) } == true
+    }
+
+    /** Search field, also when not visible yet */
+    private fun anyEdit(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        root.findAccessibilityNodeInfosByViewId("$PKG:id/lb_search_text_editor")?.firstOrNull()?.let { return it }
+        return all(root).firstOrNull { it.isEditable || it.className?.contains("EditText") == true }
     }
 
     /** "Suchen" in the opened TiviMate side menu (only when "Filme"/"Einstellungen" are also shown as text) */
