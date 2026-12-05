@@ -101,7 +101,7 @@ object Access {
     }
 
     private val players = listOf(
-        "com.liskovsoft.smarttubetv.beta", "com.liskovsoft.smarttubetv",
+        "com.teamsmart.videomanager.tv", "com.liskovsoft.smarttubetv.beta", "com.liskovsoft.smarttubetv",
         "com.google.android.youtube.tv", "com.google.android.youtube"
     )
 
@@ -117,7 +117,8 @@ object Access {
             try { act.startActivity(Intent(Intent.ACTION_VIEW, uri)); return } catch (e: Exception) { }
         } else {
             // the provider has no trailer: search YouTube for it
-            val q = "${Titles.display(item.name)} ${Titles.year(item.name)} Trailer Deutsch".replace(Regex("\\s+"), " ").trim()
+            val word = if (item.lang == "tr") "fragman" else "Trailer Deutsch"
+            val q = "${Titles.display(item.name)} ${Titles.year(item.name)} $word".replace(Regex("\\s+"), " ").trim()
             val uri = Uri.parse("https://www.youtube.com/results?search_query=" + URLEncoder.encode(q, "UTF-8"))
             for (p in players) if (installed(act, p)) {
                 if (p.startsWith("com.google")) {

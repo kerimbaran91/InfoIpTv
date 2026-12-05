@@ -12,8 +12,13 @@ object Titles {
      * Title as people would type it: "|DE| Avatar: The Way of Water (2022) 4K" → "Avatar: The Way of Water".
      * Shown on screen and typed into the TiviMate search.
      */
+    /** Decorations like ᴴᴰ ⁴ᴷ ʀᴀᴡ ★ ➾ that some providers put into titles */
+    private val fancy = Regex("[\\u02B0-\\u02FF\\u1D00-\\u1DBF\\u2070-\\u209F\\u2190-\\u2BFF\\u2580-\\u27BF\\uFE00-\\uFE0F]|[\\uD83C-\\uDBFF][\\uDC00-\\uDFFF]")
+    private val junk = Regex("[^\\p{L}\\p{N} :'&.,!?\\-]")
+
     fun display(raw: String): String {
-        var s = raw.replace(prefix, "")
+        var s = raw.replace(fancy, " ").replace(junk, " ")
+        s = s.replace(prefix, "")
         s = s.replace(brackets, " ")
         s = s.replace(tags, " ")
         s = s.replace(Regex("\\s+-\\s*$"), "")
