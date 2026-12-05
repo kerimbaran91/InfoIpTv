@@ -26,14 +26,16 @@ data class Item(
     /** Unix seconds when added (movies) or last changed (series); 0 = unknown */
     val added: Long,
     val rating: String,
-    val category: String
+    val category: String,
+    /** "tr" or "de" */
+    val lang: String = ""
 ) {
     fun toJson() = JSONObject().put("s", series).put("id", id).put("n", name).put("c", cover)
-        .put("a", added).put("r", rating).put("g", category)
+        .put("a", added).put("r", rating).put("g", category).put("l", lang)
 
     companion object {
         fun fromJson(o: JSONObject) = Item(o.optBoolean("s"), o.optInt("id"), o.optString("n"),
-            o.optString("c"), o.optLong("a"), o.optString("r"), o.optString("g"))
+            o.optString("c"), o.optLong("a"), o.optString("r"), o.optString("g"), o.optString("l"))
     }
 }
 
@@ -90,7 +92,9 @@ object Xtream {
 
     // ------------------------------------------------------------ lists
 
-    class Lists(val movies: List<Item>, val series: List<Item>)
+    class Lists(val movies: List<Item>, val series: List<Item>) {
+        fun of(series: Boolean, lang: String) = (if (series) this.series else movies).filter { it.lang == lang }
+    }
 
     suspend fun loadNew(a: Account, hideAdult: Boolean): Lists = coroutineScope {
         val m = async(Dispatchers.IO) { newest(a, false, hideAdult) }
@@ -114,18 +118,36 @@ object Xtream {
         return map
     }
 
+    private val trRx = Regex("^[^A-ZÄÖÜÇĞİŞ0-9]*(TR|TÜRK|TURK|TURKISH|TÜRKİYE|TURKIYE|TÜRKIYE|YERLİ|YERLI)\\b|\\b(TÜRK|TURK|TURKISH|TÜRKÇE|TURKCE|YERLİ|YERLI)")
+    private val deRx = Regex("^[^A-ZÄÖÜÇĞİŞ0-9]*(DE|GER|GERMAN|DEU|DEUTSCH|DEUTSCHLAND)\\b|\\b(GERMAN|DEUTSCH)")
+
+    /** Language from the provider's category ("TR ➾ NETFLIX", "DE ➾ HEVC"), else from the title prefix ("DE: …") */
+    fun lang(category: String, name: String): String? {
+        for (t in listOf(category, name)) {
+            val u = t.uppercase(java.util.Locale.ROOT).trim()
+            if (u.isEmpty()) continue
+            val tr = trRx.containsMatchIn(u); val de = deRx.containsMatchIn(u)
+            if (tr && !de) return "tr"
+            if (de && !tr) return "de"
+            if (tr && de) return if (trRx.find(u)!!.range.first <= deRx.find(u)!!.range.first) "tr" else "de"
+        }
+        return null
+    }
+
     /**
-     * Streams the (often huge) list with a JsonReader and keeps only the newest [LIMIT] entries,
-     * so even lists with 50 000 films fit easily into the 2 GB of the TV stick.
+     * Streams the (often huge) list with a JsonReader and keeps only the newest entries per language
+     * (Turkish and German, everything else is skipped), so even lists with 50 000 films fit easily
+     * into the 2 GB of the TV stick. Afterwards the same title (4K/HD/HEVC …) is kept only once.
      */
     private fun newest(a: Account, series: Boolean, hideAdult: Boolean): List<Item> {
         val cats = categories(a, series)
         val idKey = if (series) "series_id" else "stream_id"
         val imgKey = if (series) "cover" else "stream_icon"
         val dateKey = if (series) "last_modified" else "added"
+        val keep = LIMIT * 4
         // min-heap on (added, id): the oldest of the kept items is on top
         val cmp = compareBy<Item>({ it.added }, { it.id })
-        val heap = PriorityQueue(LIMIT + 1, cmp)
+        val heaps = mapOf("tr" to PriorityQueue(keep + 1, cmp), "de" to PriorityQueue(keep + 1, cmp))
         var anyDate = false
 
         get(api(a, if (series) "get_series" else "get_vod_streams")).use { r ->
@@ -152,15 +174,21 @@ object Xtream {
                 if (id == 0 || name.isBlank()) continue
                 val catName = cats[cat] ?: ""
                 if (hideAdult && (adultRx.containsMatchIn(catName) || adultRx.containsMatchIn(name))) continue
+                val lang = lang(catName, name) ?: continue
                 if (date > 0) anyDate = true
-                heap.add(Item(series, id, name.trim(), img, date, rating, catName))
-                if (heap.size > LIMIT) heap.poll()
+                val heap = heaps.getValue(lang)
+                heap.add(Item(series, id, name.trim(), img, date, rating, catName, lang))
+                if (heap.size > keep) heap.poll()
             }
         }
-        // Provider without dates: the highest IDs are the newest (heap then sorted by id only)
-        val list = heap.toMutableList()
-        return if (anyDate) list.sortedWith(cmp).reversed()
-        else list.sortedByDescending { it.id }
+        val out = ArrayList<Item>()
+        for (heap in heaps.values) {
+            // Provider without dates: the highest IDs are the newest
+            val sorted = if (anyDate) heap.sortedWith(cmp).reversed() else heap.sortedByDescending { it.id }
+            val seen = HashSet<String>()
+            sorted.filter { seen.add(Titles.norm(Titles.display(it.name))) }.take(LIMIT).let { out.addAll(it) }
+        }
+        return out
     }
 
     private fun str(rd: JsonReader): String = when (rd.peek()) {
