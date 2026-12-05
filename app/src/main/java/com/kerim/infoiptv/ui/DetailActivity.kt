@@ -66,7 +66,7 @@ class DetailActivity : AppCompatActivity() {
         val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(20), 0, dp(4)) }
         val openBtn = button("In TiviMate öffnen") { Access.openInTiviMate(this, item) }
         btns.addView(openBtn, lp(WRAP, WRAP).apply { rightMargin = dp(12) })
-        trailerBtn = button("Trailer") { Access.trailer(this, details?.trailer ?: "", item) }
+        trailerBtn = button("Trailer") { Access.trailer(this, details?.trailer ?: "", item, details?.title ?: "") }
         btns.addView(trailerBtn, lp(WRAP, WRAP))
         col.addView(btns)
 

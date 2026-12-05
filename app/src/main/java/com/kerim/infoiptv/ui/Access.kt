@@ -121,7 +121,7 @@ object Access {
     }
 
     /** Trailer in SmartTube (if installed), otherwise in the YouTube app */
-    fun trailer(act: Activity, videoId: String, item: Item) {
+    fun trailer(act: Activity, videoId: String, item: Item, detailTitle: String = "") {
         val st = smartTube(act)
         val uri: Uri
         var query: String? = null
@@ -129,8 +129,14 @@ object Access {
             uri = Uri.parse("https://www.youtube.com/watch?v=$videoId")
         } else {
             // the provider has no trailer: search YouTube for it
-            val word = if (item.lang == "tr") "fragman" else "Trailer Deutsch"
-            query = "${Titles.searchTitle(item.name)} $word"
+            query = if (item.lang == "tr") {
+                // Turkish: list title as it is + "fragman"
+                "${Titles.searchTitle(item.name)} fragman"
+            } else {
+                // German: prefer the German title from the details (the list often has the English original)
+                val t = Titles.searchTitle(detailTitle).takeIf { detailTitle.isNotBlank() && it.length >= 2 } ?: Titles.searchTitle(item.name)
+                "$t deutscher Trailer"
+            }
             uri = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))
         }
         if (st != null) {
