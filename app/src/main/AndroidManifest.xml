@@ -14,6 +14,10 @@
 
     <queries>
         <package android:name="ar.tvplayer.tv" />
+        <package android:name="org.smarttube.stable" />
+        <package android:name="org.smarttube.beta" />
+        <package android:name="app.smarttube" />
+        <package android:name="app.smarttube.fdroid" />
         <package android:name="com.teamsmart.videomanager.tv" />
         <package android:name="com.liskovsoft.smarttubetv.beta" />
         <package android:name="com.liskovsoft.smarttubetv" />

@@ -30,6 +30,11 @@ object Titles {
         return s.ifBlank { raw.trim() }
     }
 
+    /** For the YouTube search: title only – no years, no ratings like "5.2" */
+    fun searchTitle(raw: String): String =
+        display(raw).replace(Regex("\\b(19|20)\\d\\d\\b")) { m -> if (m.value.toInt() <= 2030) " " else m.value }.replace(Regex("\\b\\d+[.,]\\d+\\b"), " ")
+            .replace(Regex("\\s{2,}"), " ").trim().trim('-', ':', ' ').ifBlank { display(raw) }
+
     fun year(raw: String): String = year.find(raw)?.value ?: ""
 
     /** What goes into the search field: the main title without subtitle extras, max. 40 chars */

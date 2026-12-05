@@ -12,7 +12,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.kerim.infoiptv.data.Item
 import com.kerim.infoiptv.data.Titles
-import java.net.URLEncoder
 
 object Access {
     private var autoTried = false
@@ -100,34 +99,50 @@ object Access {
         }
     }
 
-    private val players = listOf(
-        "com.teamsmart.videomanager.tv", "com.liskovsoft.smarttubetv.beta", "com.liskovsoft.smarttubetv",
-        "com.google.android.youtube.tv", "com.google.android.youtube"
+    private val smartTubes = listOf(
+        "org.smarttube.stable", "org.smarttube.beta", "app.smarttube", "app.smarttube.fdroid",
+        "com.teamsmart.videomanager.tv", "com.liskovsoft.smarttubetv.beta", "com.liskovsoft.smarttubetv"
     )
+    private val youtubes = listOf("com.google.android.youtube.tv", "com.google.android.youtube")
 
     private fun installed(act: Activity, pkg: String) = try { act.packageManager.getPackageInfo(pkg, 0); true } catch (e: Exception) { false }
 
+    /** SmartTube, whatever package name the installed version has */
+    private fun smartTube(act: Activity): String? {
+        smartTubes.firstOrNull { installed(act, it) }?.let { return it }
+        return try {
+            act.packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ")), 0)
+                .firstOrNull { ri ->
+                    val p = ri.activityInfo.packageName.lowercase()
+                    p.contains("smarttube") || p.contains("teamsmart") ||
+                        ri.loadLabel(act.packageManager).toString().contains("SmartTube", true)
+                }?.activityInfo?.packageName
+        } catch (e: Exception) { null }
+    }
+
     /** Trailer in SmartTube (if installed), otherwise in the YouTube app */
     fun trailer(act: Activity, videoId: String, item: Item) {
+        val st = smartTube(act)
+        val uri: Uri
+        var query: String? = null
         if (videoId.isNotEmpty()) {
-            val uri = Uri.parse("https://www.youtube.com/watch?v=$videoId")
-            for (p in players) if (installed(act, p)) {
-                try { act.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(p)); return } catch (e: Exception) { }
-            }
-            try { act.startActivity(Intent(Intent.ACTION_VIEW, uri)); return } catch (e: Exception) { }
+            uri = Uri.parse("https://www.youtube.com/watch?v=$videoId")
         } else {
             // the provider has no trailer: search YouTube for it
             val word = if (item.lang == "tr") "fragman" else "Trailer Deutsch"
-            val q = "${Titles.display(item.name)} ${Titles.year(item.name)} $word".replace(Regex("\\s+"), " ").trim()
-            val uri = Uri.parse("https://www.youtube.com/results?search_query=" + URLEncoder.encode(q, "UTF-8"))
-            for (p in players) if (installed(act, p)) {
-                if (p.startsWith("com.google")) {
-                    try { act.startActivity(Intent(Intent.ACTION_SEARCH).setPackage(p).putExtra("query", q)); return } catch (e: Exception) { }
-                }
-                try { act.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(p)); return } catch (e: Exception) { }
-            }
-            try { act.startActivity(Intent(Intent.ACTION_VIEW, uri)); return } catch (e: Exception) { }
+            query = "${Titles.searchTitle(item.name)} $word"
+            uri = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))
         }
+        if (st != null) {
+            try { act.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(st).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (e: Exception) { }
+        }
+        for (p in youtubes) if (installed(act, p)) {
+            if (query != null) {
+                try { act.startActivity(Intent(Intent.ACTION_SEARCH).setPackage(p).putExtra("query", query)); return } catch (e: Exception) { }
+            }
+            try { act.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(p)); return } catch (e: Exception) { }
+        }
+        try { act.startActivity(Intent(Intent.ACTION_VIEW, uri)); return } catch (e: Exception) { }
         Toast.makeText(act, "Keine App für YouTube gefunden (SmartTube oder YouTube).", Toast.LENGTH_LONG).show()
     }
 }
