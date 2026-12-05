@@ -46,6 +46,7 @@ class TiviMateService : AccessibilityService() {
         var enterSent = false
         var seenTivi = false
         var firstSeen = 0L
+        var lefts = 0
         val tried = HashSet<String>()     // search entries that were clicked without effect
         var lastClickSig: String? = null
         var lastClickAt = 0L
@@ -116,36 +117,43 @@ class TiviMateService : AccessibilityService() {
                     log("Suchfeld gefunden, Text eingegeben")
                     return
                 }
-                // give TiviMate time to start before doing anything
-                if (now - r.firstSeen < 1800 || now - r.lastAction < 1500) return
-                // TiviMate starts in the full-screen picture: first press Back once (as with the remote)
-                if (r.backs == 0) {
-                    r.backs++; r.lastAction = now
+                // give TiviMate time to start / react before the next step
+                if (now - r.firstSeen < 1800 || now - r.lastAction < 1300) return
+
+                // Way in TiviMate (from the full-screen picture):
+                // Back → guide, Back → categories, Back → side menu opens with "Suchen" (focus on "TV"),
+                // then up to "Suchen" and OK.
+                val menu = menuSearch(root)
+                if (menu != null) {
+                    if (r.lastClickSig == null) {
+                        r.lastAction = now
+                        menu.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        val ok = menu.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        r.lastClickSig = sig(menu); r.lastClickAt = now
+                        log("Menü offen → „Suchen“ angeklickt ok=$ok")
+                        return
+                    }
+                    // the click did not open the search: like the remote, up + OK
+                    if (Build.VERSION.SDK_INT >= 33 && r.lefts < 2) {
+                        r.lefts++; r.lastAction = now
+                        performGlobalAction(GLOBAL_ACTION_DPAD_UP)
+                        h.postDelayed({ performGlobalAction(GLOBAL_ACTION_DPAD_CENTER) }, 500)
+                        log("Klick ohne Wirkung → hoch + OK")
+                        return
+                    }
                     snapshot = compact(root)
-                    performGlobalAction(GLOBAL_ACTION_BACK)
-                    log("Zurück gedrückt  |  vorher: ${summary(root)}")
+                    finish(false, "„Suchen“ ließ sich nicht öffnen")
                     return
                 }
-                // last click did not open the search: never click that entry again
-                r.lastClickSig?.let { if (now - r.lastClickAt > 1300) { r.tried.add(it); r.lastClickSig = null; log("Klick ohne Wirkung – Eintrag wird übersprungen") } }
-                val entry = findSearchEntry(root, r.tried)
-                if (entry != null) {
-                    r.lastAction = now
-                    entry.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    val ok = entry.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    r.lastClickSig = sig(entry); r.lastClickAt = now
-                    log("Suche angeklickt (${describe(entry)}) ok=$ok")
+                if (r.backs < 4) {
+                    r.backs++; r.lastAction = now
+                    if (r.backs == 1) snapshot = compact(root)
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    log("Zurück (${r.backs})  |  vorher: ${summary(root)}")
                     return
                 }
-                if (r.backs < 2 && now - r.lastAction > 2500) {
-                    r.backs++; r.lastAction = now
-                    snapshot = compact(root)
-                    performGlobalAction(GLOBAL_ACTION_BACK)
-                    log("Keine Suche sichtbar → noch einmal Zurück  |  ${summary(root)}")
-                } else if (now - r.lastAction > 2500 && r.lastClickSig == null) {
-                    snapshot = compact(root)
-                    finish(false, "Suche in TiviMate nicht gefunden")
-                }
+                snapshot = compact(root)
+                finish(false, "Menü mit „Suchen“ nicht gefunden")
             }
             1 -> {
                 if (now - r.typedAt < 1200) return
@@ -234,6 +242,18 @@ class TiviMateService : AccessibilityService() {
     private fun sig(n: AccessibilityNodeInfo): String {
         val rc = Rect(); n.getBoundsInScreen(rc)
         return "${n.className}|${n.viewIdResourceName}|${n.text}|${n.contentDescription}|${rc.toShortString()}"
+    }
+
+    /** "Suchen" in the opened TiviMate side menu (only when "Filme"/"Einstellungen" are also shown as text) */
+    private fun menuSearch(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val vis = all(root).filter { it.isVisibleToUser && !it.isEditable }
+        val texts = vis.mapNotNull { it.text?.toString()?.trim()?.lowercase() }.toSet()
+        val menuOpen = listOf("filme", "serien", "einstellungen", "movies", "settings").count { it in texts } >= 2
+        if (!menuOpen) return null
+        val n = vis.firstOrNull { it.text?.toString()?.trim()?.lowercase() in searchWords } ?: return null
+        val t = clickable(n) ?: n
+        val rc = Rect(); t.getBoundsInScreen(rc)
+        return if (tooBig(rc)) n else t
     }
 
     /** A visible "Suchen" entry (menu item, button) that was not already clicked without effect */
