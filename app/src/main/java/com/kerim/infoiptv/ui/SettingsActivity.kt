@@ -50,6 +50,9 @@ class SettingsActivity : AppCompatActivity() {
             startActivity(Intent(this, SetupActivity::class.java))
         }
         entry("Nach Updates suchen", "Version ${BuildConfig.VERSION_NAME}") { UpdateUi.run(this, true) }
+        entry("Protokoll anzeigen", "Was bei der letzten TiviMate-Suche passiert ist (zum Abfotografieren)") {
+            startActivity(Intent(this, ProtocolActivity::class.java))
+        }
         entry("Diagnose speichern", "Protokoll der letzten TiviMate-Suche in den Download-Ordner") {
             val f = TiviMateService.saveDiagnose(this)
             Toast.makeText(this, if (f != null) "Gespeichert: $f" else "Speichern fehlgeschlagen", Toast.LENGTH_LONG).show()

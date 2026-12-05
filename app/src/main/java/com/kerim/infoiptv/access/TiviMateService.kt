@@ -45,6 +45,10 @@ class TiviMateService : AccessibilityService() {
         var relaunched = false
         var enterSent = false
         var seenTivi = false
+        var lefts = 0
+        val tried = HashSet<String>()     // search entries that were clicked without effect
+        var lastClickSig: String? = null
+        var lastClickAt = 0L
     }
 
     private val h = Handler(Looper.getMainLooper())
@@ -86,7 +90,7 @@ class TiviMateService : AccessibilityService() {
     private fun step() {
         val r = request ?: return
         val now = SystemClock.elapsedRealtime()
-        if (now - r.started > 25_000) { finish(false, "Zeit abgelaufen"); return }
+        if (now - r.started > 35_000) { finish(false, "Zeit abgelaufen"); return }
 
         val root = tiviRoot()
         if (root == null) {
@@ -100,6 +104,7 @@ class TiviMateService : AccessibilityService() {
             }
             return
         }
+        if (!r.seenTivi) log("TiviMate vorne  |  ${summary(root)}")
         r.seenTivi = true
 
         when (r.phase) {
@@ -111,19 +116,31 @@ class TiviMateService : AccessibilityService() {
                     log("Suchfeld gefunden, Text eingegeben")
                     return
                 }
-                if (now - r.lastAction < 1300) return
-                val entry = findSearchEntry(root)
+                if (now - r.lastAction < 1400) return
+                // last click did not open the search: never click that entry again
+                r.lastClickSig?.let { if (now - r.lastClickAt > 1300) { r.tried.add(it); r.lastClickSig = null; log("Klick ohne Wirkung – Eintrag wird übersprungen") } }
+                val entry = findSearchEntry(root, r.tried)
                 if (entry != null) {
                     r.lastAction = now
+                    val sig = sig(entry)
                     entry.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                     val ok = entry.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    r.lastClickSig = sig; r.lastClickAt = now
                     log("Suche angeklickt (${describe(entry)}) ok=$ok")
                     return
                 }
+                // open the TiviMate side menu with "left" (Android 13+)
+                if (Build.VERSION.SDK_INT >= 33 && r.lefts < 3) {
+                    r.lefts++; r.lastAction = now
+                    performGlobalAction(GLOBAL_ACTION_DPAD_LEFT)
+                    log("Keine Suche sichtbar → Links (${r.lefts})  |  ${summary(root)}")
+                    return
+                }
                 if (r.backs < 3 && now - r.started > 1200) {
-                    r.backs++; r.lastAction = now
+                    r.backs++; r.lastAction = now; r.lefts = 0
+                    snapshot = compact(root)
                     performGlobalAction(GLOBAL_ACTION_BACK)
-                    log("Keine Suche sichtbar → Zurück (${r.backs})")
+                    log("Keine Suche sichtbar → Zurück (${r.backs})  |  ${summary(root)}")
                 }
             }
             1 -> {
@@ -163,6 +180,7 @@ class TiviMateService : AccessibilityService() {
         if (!ok) {
             log("Abbruch: $why")
             lastDump = dumpTree()
+            (tiviRoot() ?: rootInActiveWindow)?.let { snapshot = compact(it) }
             val msg = when {
                 why?.startsWith("Kein passender") == true -> "Titel in TiviMate eingegeben – bitte den richtigen Treffer auswählen."
                 else -> "TiviMate-Suche hat nicht geklappt ($why)."
@@ -203,23 +221,62 @@ class TiviMateService : AccessibilityService() {
         return all(root).firstOrNull { it.isVisibleToUser && (it.isEditable || it.className?.contains("EditText") == true) }
     }
 
-    private val searchWords = setOf("suchen", "suche", "search", "suchen…", "suche…")
+    private val searchWords = setOf("suchen", "suche", "search", "suchen…", "suche…", "suchen...")
 
-    private fun findSearchEntry(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val nodes = all(root)
-        // 1. a visible menu entry called "Suchen"
-        nodes.firstOrNull { n ->
-            !n.isEditable && n.isVisibleToUser &&
-                (n.text?.toString()?.trim()?.lowercase() in searchWords ||
-                    n.contentDescription?.toString()?.trim()?.lowercase() in searchWords)
-        }?.let { return clickable(it) ?: it }
-        // 2. a collapsed menu (icon only) or a search orb
-        nodes.firstOrNull { n ->
-            !n.isEditable && (n.contentDescription?.toString()?.trim()?.lowercase() in searchWords ||
-                n.text?.toString()?.trim()?.lowercase() in searchWords ||
-                n.viewIdResourceName?.contains("search", true) == true)
-        }?.let { return clickable(it) ?: it }
+    private fun isSearchWord(n: AccessibilityNodeInfo) =
+        n.text?.toString()?.trim()?.lowercase() in searchWords ||
+            n.contentDescription?.toString()?.trim()?.lowercase() in searchWords
+
+    private fun sig(n: AccessibilityNodeInfo): String {
+        val rc = Rect(); n.getBoundsInScreen(rc)
+        return "${n.className}|${n.viewIdResourceName}|${n.text}|${n.contentDescription}|${rc.toShortString()}"
+    }
+
+    /** A visible "Suchen" entry (menu item, button) that was not already clicked without effect */
+    private fun findSearchEntry(root: AccessibilityNodeInfo, tried: Set<String>): AccessibilityNodeInfo? {
+        for (n in all(root)) {
+            if (n.isEditable || !n.isVisibleToUser || !isSearchWord(n)) continue
+            val target = clickable(n) ?: n
+            if (!target.isVisibleToUser || !target.isEnabled) continue
+            val rc = Rect(); target.getBoundsInScreen(rc)
+            if (rc.width() <= 1 || rc.height() <= 1) continue
+            if (sig(target) in tried) continue
+            return target
+        }
         return null
+    }
+
+    /** One line: what is on the TiviMate screen right now (for the protocol) */
+    private fun summary(root: AccessibilityNodeInfo): String {
+        val texts = all(root).filter { it.isVisibleToUser }
+            .mapNotNull { (it.text ?: it.contentDescription)?.toString()?.trim()?.takeIf { t -> t.isNotEmpty() && t.length < 40 } }
+            .distinct().take(10)
+        return texts.joinToString(" · ").ifEmpty { "(keine Texte)" }
+    }
+
+    /** Short screen structure for the protocol window: only visible texts and clickable elements */
+    private fun compact(root: AccessibilityNodeInfo): String {
+        val sb = StringBuilder()
+        var lines = 0
+        fun walk(n: AccessibilityNodeInfo, d: Int) {
+            if (lines >= 70 || d > 30) return
+            val t = (n.text ?: n.contentDescription)?.toString()?.trim()?.take(40) ?: ""
+            if (n.isVisibleToUser && (t.isNotEmpty() || n.isClickable || n.isEditable)) {
+                val rc = Rect(); n.getBoundsInScreen(rc)
+                sb.append("· ".repeat(minOf(d, 8)))
+                    .append(n.className?.toString()?.substringAfterLast('.')?.take(14) ?: "?")
+                    .append(n.viewIdResourceName?.substringAfter(":id/")?.let { " #$it" } ?: "")
+                    .append(if (t.isNotEmpty()) " \"$t\"" else "")
+                    .append(if (n.isClickable) " [K]" else "")
+                    .append(if (n.isFocused) " [F]" else "")
+                    .append(if (n.isEditable) " [EDIT]" else "")
+                    .append(" ${rc.left},${rc.top}").append('\n')
+                lines++
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, d + 1) }
+        }
+        walk(root, 0)
+        return sb.toString()
     }
 
     private fun clickable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -303,6 +360,10 @@ class TiviMateService : AccessibilityService() {
         @Volatile var instance: TiviMateService? = null
         private val logBuf = StringBuilder()
         @Volatile var lastDump: String = ""
+        /** Compact TiviMate screen at the last stop/abort */
+        @Volatile var snapshot: String = ""
+
+        fun protocol(): String = synchronized(logBuf) { logBuf.toString() }
         private val tf = SimpleDateFormat("HH:mm:ss", Locale.GERMANY)
 
         fun log(s: String) {
@@ -331,6 +392,8 @@ class TiviMateService : AccessibilityService() {
 
         /** Opens TiviMate and lets the service search [item] */
         fun open(ctx: Context, item: Item): Boolean {
+            synchronized(logBuf) { logBuf.setLength(0) }
+            snapshot = ""
             request = Request(item)
             if (!launchTiviMate(ctx)) { request = null; return false }
             instance?.start()
