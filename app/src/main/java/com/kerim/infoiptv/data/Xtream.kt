@@ -110,7 +110,11 @@ object Xtream {
     suspend fun loadNew(ctx: Context, a: Account, hideAdult: Boolean, st: Store): Lists = coroutineScope {
         val m = async(Dispatchers.IO) { newest(a, false, hideAdult, st.trCats(false)) }
         val s = async(Dispatchers.IO) { newest(a, true, hideAdult, st.trCats(true)) }
-        Lists(onlyTurkish(ctx, a, m.await()), s.await())
+        val movies = m.await()
+        // the same title also among the German films → a foreign film, not a Turkish one
+        val deKeys = movies.filter { it.lang == "de" }.map { Titles.key(it.name) }.toHashSet()
+        val noForeign = movies.filter { it.lang != "tr" || it.ep || Titles.key(it.name) !in deKeys }
+        Lists(onlyTurkish(ctx, a, noForeign), s.await())
     }
 
     // ------------------------------------------------------------ country check (no dubbed foreign films)
@@ -258,7 +262,7 @@ object Xtream {
             // Provider without dates: the highest IDs are the newest
             val sorted = if (anyDate) heap.sortedWith(cmp).reversed() else heap.sortedByDescending { it.id }
             val seen = HashSet<String>()
-            sorted.filter { seen.add(Titles.norm(if (it.ep || it.series) Titles.show(it.name) else Titles.display(it.name))) }
+            sorted.filter { seen.add(if (it.ep || it.series) Titles.norm(Titles.show(it.name)) else Titles.key(it.name)) }
                 // Turkish films: more candidates, the country check removes dubbed foreign ones afterwards
                 .take(if (!series && key == "tr") LIMIT * 2 else LIMIT).let { out.addAll(it) }
         }

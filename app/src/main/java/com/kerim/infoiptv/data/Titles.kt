@@ -37,6 +37,11 @@ object Titles {
 
     private val epRx = Regex("(\\d+\\s*\\.?\\s*B[öo]l[üu]m|\\bS\\d{1,2}\\s*E\\d{1,3}\\b|\\bFolge\\s*\\d+|\\bEpisode\\s*\\d+|\\b\\d+\\s*\\.?\\s*Sezon)", RegexOption.IGNORE_CASE)
 
+    private val release = Regex("\\b(AMZN|NF|NETFLIX|DSNP|DISNEY|HMAX|ATVP|WEB|WEBRIP|WEB-DL|BLURAY|HDR|DV|IMAX|EXTENDED|UNCUT)\\b", RegexOption.IGNORE_CASE)
+
+    /** Key for finding duplicates: title without year, rating, quality and release tags */
+    fun key(raw: String): String = norm(searchTitle(raw).replace(release, " "))
+
     fun isEpisode(raw: String) = epRx.containsMatchIn(raw)
 
     /** Name of the show: "Susuz Yaz 1. Bölüm 01.12.2026" → "Susuz Yaz" */
