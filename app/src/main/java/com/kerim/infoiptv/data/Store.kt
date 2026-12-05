@@ -82,6 +82,17 @@ class Store(ctx: Context) {
         get() = p.getBoolean("auto_open", true)
         set(v) { p.edit().putBoolean("auto_open", v).apply() }
 
+    /** Turkish categories chosen by the user (null = not chosen yet → automatic) */
+    fun trCats(series: Boolean): Set<String>? =
+        if (!p.getBoolean("trcats_set_$series", false)) null else p.getStringSet("trcats_$series", emptySet())!!.toSet()
+
+    fun setTrCats(series: Boolean, ids: Set<String>?) {
+        p.edit().apply {
+            if (ids == null) { remove("trcats_$series"); putBoolean("trcats_set_$series", false) }
+            else { putStringSet("trcats_$series", HashSet(ids)); putBoolean("trcats_set_$series", true) }
+        }.apply()
+    }
+
     var expDate: Long
         get() = p.getLong("exp", 0)
         set(v) { p.edit().putLong("exp", v).apply() }

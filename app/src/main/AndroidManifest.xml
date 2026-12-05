@@ -55,6 +55,7 @@
         <activity android:name=".ui.DetailActivity" android:exported="false" />
         <activity android:name=".ui.SettingsActivity" android:exported="false" />
         <activity android:name=".ui.ProtocolActivity" android:exported="false" />
+        <activity android:name=".ui.TrCategoriesActivity" android:exported="false" />
 
         <service
             android:name=".access.TiviMateService"

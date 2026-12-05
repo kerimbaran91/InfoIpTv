@@ -97,16 +97,34 @@ object Xtream {
         fun of(series: Boolean, lang: String) = (if (series) this.series else movies).filter { it.lang == lang }
     }
 
-    suspend fun loadNew(a: Account, hideAdult: Boolean): Lists = coroutineScope {
-        val m = async(Dispatchers.IO) { newest(a, false, hideAdult) }
-        val s = async(Dispatchers.IO) { newest(a, true, hideAdult) }
+    suspend fun loadNew(a: Account, hideAdult: Boolean, st: Store): Lists = coroutineScope {
+        val m = async(Dispatchers.IO) { newest(a, false, hideAdult, st.trCats(false)) }
+        val s = async(Dispatchers.IO) { newest(a, true, hideAdult, st.trCats(true)) }
         Lists(m.await(), s.await())
     }
 
     private val adultRx = Regex("(xxx|adult|18\\+|\\+18|porn|erotik|for adults)", RegexOption.IGNORE_CASE)
 
+    /** All categories of the provider (id → name) in provider order */
+    suspend fun categoryList(a: Account, series: Boolean): Map<String, String> = withContext(Dispatchers.IO) { categories(a, series) }
+
+    private val trInclude = Regex("YERL[İI]|D[İI]Z[İI]")
+    private val trExclude = Regex("DUBLAJ|ALTYAZI|YABANCI|HOLLYWOOD|DUBBED|SUBTITLE")
+
+    /** Turkish categories of the provider */
+    fun trCategories(cats: Map<String, String>): Map<String, String> = cats.filter { lang(it.value, "") == "tr" }
+
+    /** Turkish categories that are shown: the user's choice, or automatically only domestic ones (yerli) */
+    fun trAllowed(cats: Map<String, String>, chosen: Set<String>?): Set<String> {
+        if (chosen != null) return chosen
+        val tr = trCategories(cats)
+        val up = tr.mapValues { it.value.uppercase(java.util.Locale.ROOT) }
+        val auto = up.filter { trInclude.containsMatchIn(it.value) && !trExclude.containsMatchIn(it.value) }.keys
+        return auto.ifEmpty { up.filter { !trExclude.containsMatchIn(it.value) }.keys }
+    }
+
     private fun categories(a: Account, series: Boolean): Map<String, String> {
-        val map = HashMap<String, String>()
+        val map = LinkedHashMap<String, String>()
         try {
             get(api(a, if (series) "get_series_categories" else "get_vod_categories")).use { r ->
                 val arr = JSONArray(r.body!!.string())
@@ -140,8 +158,9 @@ object Xtream {
      * (Turkish and German, everything else is skipped), so even lists with 50 000 films fit easily
      * into the 2 GB of the TV stick. Afterwards the same title (4K/HD/HEVC …) is kept only once.
      */
-    private fun newest(a: Account, series: Boolean, hideAdult: Boolean): List<Item> {
+    private fun newest(a: Account, series: Boolean, hideAdult: Boolean, trChosen: Set<String>?): List<Item> {
         val cats = categories(a, series)
+        val trOk = trAllowed(cats, trChosen)
         val idKey = if (series) "series_id" else "stream_id"
         val imgKey = if (series) "cover" else "stream_icon"
         val dateKey = if (series) "last_modified" else "added"
@@ -176,6 +195,8 @@ object Xtream {
                 val catName = cats[cat] ?: ""
                 if (hideAdult && (adultRx.containsMatchIn(catName) || adultRx.containsMatchIn(name))) continue
                 val lang = lang(catName, name) ?: continue
+                // Turkish row: only the chosen (domestic) categories
+                if (lang == "tr" && cat !in trOk) continue
                 if (date > 0) anyDate = true
                 val heap = heaps.getValue(lang)
                 heap.add(Item(series, id, name.trim(), img, date, rating, catName, lang))
