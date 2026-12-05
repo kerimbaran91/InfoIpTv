@@ -58,6 +58,12 @@ data class Details(
 
 class NotXtream : Exception("Kein Xtream-Zugang")
 
+/** TMDB key without a Context (set by the app at start) */
+object InfoAppKey {
+    @Volatile var key: String = ""
+    fun get() = key
+}
+
 object Xtream {
     const val LIMIT = 120
 
@@ -153,6 +159,23 @@ object Xtream {
                 }.forEach { it.await() }
             }
         }
+        // TMDB (if a key is set): the most reliable check, by title
+        val tmdb = InfoAppKey.get()
+        fun tk(it: Item) = "t" + (if (it.series || it.ep) "s:" + Titles.norm(Titles.show(it.name)) else "m:" + Titles.key(it.name))
+        if (tmdb.isNotEmpty()) {
+            val todoT = tr.filter { !known.has(tk(it)) }.distinctBy { tk(it) }
+            todoT.chunked(6).forEach { chunk ->
+                coroutineScope {
+                    chunk.map { it ->
+                        async {
+                            val title = if (it.series || it.ep) Titles.show(it.name) else Titles.searchTitle(it.name)
+                            val r = Tmdb.isTurkish(tmdb, title, Titles.year(it.name), it.series || it.ep)
+                            synchronized(known) { known.put(tk(it), when (r) { true -> "tr"; false -> "x"; null -> "?" }) }
+                        }
+                    }.forEach { it.await() }
+                }
+            }
+        }
         synchronized(this@Xtream) {
             // merge with what the other list (films/series) saved in the meantime
             val disk = try { JSONObject(f.readText()) } catch (e: Exception) { JSONObject() }
@@ -165,7 +188,13 @@ object Xtream {
             else {
                 val c = known.optString(k(m), "")
                 val group = if (m.series || m.ep) "s" else "m"
-                (c.isBlank() || trCountry.containsMatchIn(c)) && kept.merge(group, 1, Int::plus)!! <= LIMIT
+                val t = if (tmdb.isNotEmpty()) known.optString(tk(m), "?") else "?"
+                val turkish = when (t) {
+                    "tr" -> true
+                    "x" -> false
+                    else -> c.isBlank() || trCountry.containsMatchIn(c)   // TMDB does not know it: provider country
+                }
+                turkish && kept.merge(group, 1, Int::plus)!! <= LIMIT
             }
         }
     }

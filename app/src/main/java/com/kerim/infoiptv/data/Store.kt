@@ -93,6 +93,11 @@ class Store(ctx: Context) {
         }.apply()
     }
 
+    /** TMDB API key (v3) or read access token (v4); "" = not set */
+    var tmdbKey: String
+        get() = p.getString("tmdb", "") ?: ""
+        set(v) { p.edit().putString("tmdb", v).apply() }
+
     var expDate: Long
         get() = p.getLong("exp", 0)
         set(v) { p.edit().putLong("exp", v).apply() }

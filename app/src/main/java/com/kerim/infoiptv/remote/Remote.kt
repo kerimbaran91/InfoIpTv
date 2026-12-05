@@ -48,7 +48,11 @@ object Remote {
         } catch (e: Exception) { null }
     }
 
+    /** TMDB key received from the TMDB page (picked up by the TMDB screen) */
+    @Volatile var receivedTmdb: String? = null
+
     fun fromPayload(o: JSONObject): Account? = when (o.optString("t")) {
+        "tmdb" -> { receivedTmdb = o.optString("key").trim().takeIf { it.isNotEmpty() }; null }
         "m3u" -> Account.fromM3u(o.optString("url")).also {
             lastError = if (it == null) "Der gesendete Link ist kein Xtream-Link (…/get.php?username=…&password=…). Für die Neuheiten braucht Info IpTv diese Form." else null
         }

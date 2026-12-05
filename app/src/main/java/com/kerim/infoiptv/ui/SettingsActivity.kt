@@ -44,6 +44,10 @@ class SettingsActivity : AppCompatActivity() {
         entry("Gefundenen Titel direkt öffnen", if (st.autoOpen) "An – TiviMate öffnet den Treffer" else "Aus – Treffer wird nur markiert") {
             st.autoOpen = !st.autoOpen; build()
         }
+        entry("TMDB-Schlüssel", if (st.tmdbKey.isNotEmpty()) "Eingerichtet – erkennt ausländische Titel bei Türkisch" else "Nicht eingerichtet – hier drücken",
+            if (st.tmdbKey.isNotEmpty()) C.good else C.warn) {
+            startActivity(Intent(this, TmdbActivity::class.java))
+        }
         entry("Türkische Film-Kategorien", if (st.trCats(false) == null) "Alle TR-Kategorien" else "${st.trCats(false)!!.size} ausgewählt") {
             startActivity(Intent(this, TrCategoriesActivity::class.java).putExtra("series", false))
         }
