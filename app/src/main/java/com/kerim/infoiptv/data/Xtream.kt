@@ -111,10 +111,15 @@ object Xtream {
         val m = async(Dispatchers.IO) { newest(a, false, hideAdult, st.trCats(false)) }
         val s = async(Dispatchers.IO) { newest(a, true, hideAdult, st.trCats(true)) }
         val movies = m.await()
+        val series = s.await()
         // the same title also among the German films → a foreign film, not a Turkish one
-        val deKeys = movies.filter { it.lang == "de" }.map { Titles.key(it.name) }.toHashSet()
-        val noForeign = movies.filter { it.lang != "tr" || it.ep || Titles.key(it.name) !in deKeys }
-        Lists(onlyTurkish(ctx, a, noForeign), s.await())
+        val deKeys = movies.filter { it.lang == "de" && !it.ep }.map { Titles.key(it.name) }.toHashSet()
+        // same for series (German series + German episodes from the film categories)
+        val deShows = (series + movies.filter { it.ep }).filter { it.lang == "de" }.map { Titles.norm(Titles.show(it.name)) }.toHashSet()
+        fun foreign(it: Item) = it.lang == "tr" &&
+            (if (it.series || it.ep) Titles.norm(Titles.show(it.name)) in deShows else Titles.key(it.name) in deKeys)
+        Lists(onlyTurkish(ctx, a, movies.filterNot { foreign(it) }),
+              onlyTurkish(ctx, a, series.filterNot { foreign(it) }))
     }
 
     // ------------------------------------------------------------ country check (no dubbed foreign films)
@@ -125,34 +130,42 @@ object Xtream {
      * Turkish films: keep only those made in Turkey (country from the film details).
      * Films without country information stay. Countries are remembered, so only new films are checked.
      */
-    private suspend fun onlyTurkish(ctx: Context, a: Account, movies: List<Item>): List<Item> = withContext(Dispatchers.IO) {
+    private suspend fun onlyTurkish(ctx: Context, a: Account, items: List<Item>): List<Item> = withContext(Dispatchers.IO) {
         val f = File(ctx.filesDir, "countries.json")
-        val known = try { JSONObject(f.readText()) } catch (e: Exception) { JSONObject() }
-        val tr = movies.filter { it.lang == "tr" && !it.ep }
-        val todo = tr.filter { !known.has(it.id.toString()) }
+        val known = synchronized(this@Xtream) { try { JSONObject(f.readText()) } catch (e: Exception) { JSONObject() } }
+        fun k(it: Item) = (if (it.series) "s" else "v") + it.id
+        val tr = items.filter { it.lang == "tr" }
+        val todo = tr.filter { !known.has(k(it)) }
         // 6 at a time, so the server is not flooded
         todo.chunked(6).forEach { chunk ->
             coroutineScope {
                 chunk.map { it ->
                     async {
                         val c = try {
-                            get(api(a, "get_vod_info", "&vod_id=${it.id}")).use { r ->
+                            val url = if (it.series) api(a, "get_series_info", "&series_id=${it.id}") else api(a, "get_vod_info", "&vod_id=${it.id}")
+                            get(url).use { r ->
                                 val info = JSONObject(r.body!!.string()).optJSONObject("info")
                                 (info?.optString("country") ?: "").trim().let { s -> if (s == "null") "" else s }
                             }
                         } catch (e: Exception) { null }
-                        if (c != null) synchronized(known) { known.put(it.id.toString(), c) }
+                        if (c != null) synchronized(known) { known.put(k(it), c) }
                     }
                 }.forEach { it.await() }
             }
         }
-        try { f.writeText(known.toString()) } catch (_: Exception) {}
-        var kept = 0
-        movies.filter { m ->
-            if (m.lang != "tr" || m.ep) true
+        synchronized(this@Xtream) {
+            // merge with what the other list (films/series) saved in the meantime
+            val disk = try { JSONObject(f.readText()) } catch (e: Exception) { JSONObject() }
+            known.keys().forEach { key -> disk.put(key, known.get(key)) }
+            try { f.writeText(disk.toString()) } catch (_: Exception) {}
+        }
+        val kept = HashMap<String, Int>()
+        items.filter { m ->
+            if (m.lang != "tr") true
             else {
-                val c = known.optString(m.id.toString(), "")
-                (c.isBlank() || trCountry.containsMatchIn(c)) && kept++ < LIMIT
+                val c = known.optString(k(m), "")
+                val group = if (m.series || m.ep) "s" else "m"
+                (c.isBlank() || trCountry.containsMatchIn(c)) && kept.merge(group, 1, Int::plus)!! <= LIMIT
             }
         }
     }
@@ -264,7 +277,7 @@ object Xtream {
             val seen = HashSet<String>()
             sorted.filter { seen.add(if (it.ep || it.series) Titles.norm(Titles.show(it.name)) else Titles.key(it.name)) }
                 // Turkish films: more candidates, the country check removes dubbed foreign ones afterwards
-                .take(if (!series && key == "tr") LIMIT * 2 else LIMIT).let { out.addAll(it) }
+                .take(if (key.startsWith("tr")) LIMIT * 2 else LIMIT).let { out.addAll(it) }
         }
         return out
     }
