@@ -28,14 +28,16 @@ data class Item(
     val rating: String,
     val category: String,
     /** "tr" or "de" */
-    val lang: String = ""
+    val lang: String = "",
+    /** an episode that the provider put among the films → shown with the series */
+    val ep: Boolean = false
 ) {
     fun toJson() = JSONObject().put("s", series).put("id", id).put("n", name).put("c", cover)
-        .put("a", added).put("r", rating).put("g", category).put("l", lang)
+        .put("a", added).put("r", rating).put("g", category).put("l", lang).put("e", ep)
 
     companion object {
         fun fromJson(o: JSONObject) = Item(o.optBoolean("s"), o.optInt("id"), o.optString("n"),
-            o.optString("c"), o.optLong("a"), o.optString("r"), o.optString("g"), o.optString("l"))
+            o.optString("c"), o.optLong("a"), o.optString("r"), o.optString("g"), o.optString("l"), o.optBoolean("e"))
     }
 }
 
@@ -94,7 +96,15 @@ object Xtream {
     // ------------------------------------------------------------ lists
 
     class Lists(val movies: List<Item>, val series: List<Item>) {
-        fun of(series: Boolean, lang: String) = (if (series) this.series else movies).filter { it.lang == lang }
+        fun of(series: Boolean, lang: String): List<Item> =
+            if (!series) movies.filter { it.lang == lang && !it.ep }
+            else {
+                // real series + episodes from the film categories, newest first, each show once
+                val seen = HashSet<String>()
+                (this.series + movies.filter { it.ep }).filter { it.lang == lang }
+                    .sortedByDescending { it.added }
+                    .filter { seen.add(Titles.norm(Titles.show(it.name))) }
+            }
     }
 
     suspend fun loadNew(a: Account, hideAdult: Boolean, st: Store): Lists = coroutineScope {
@@ -108,20 +118,15 @@ object Xtream {
     /** All categories of the provider (id → name) in provider order */
     suspend fun categoryList(a: Account, series: Boolean): Map<String, String> = withContext(Dispatchers.IO) { categories(a, series) }
 
-    private val trInclude = Regex("YERL[İI]|D[İI]Z[İI]")
-    private val trExclude = Regex("DUBLAJ|ALTYAZI|YABANCI|HOLLYWOOD|DUBBED|SUBTITLE")
 
     /** Turkish categories of the provider */
     fun trCategories(cats: Map<String, String>): Map<String, String> = cats.filter { lang(it.value, "") == "tr" }
 
-    /** Turkish categories that are shown: the user's choice, or automatically only domestic ones (yerli) */
-    fun trAllowed(cats: Map<String, String>, chosen: Set<String>?): Set<String> {
-        if (chosen != null) return chosen
-        val tr = trCategories(cats)
-        val up = tr.mapValues { it.value.uppercase(java.util.Locale.ROOT) }
-        val auto = up.filter { trInclude.containsMatchIn(it.value) && !trExclude.containsMatchIn(it.value) }.keys
-        return auto.ifEmpty { up.filter { !trExclude.containsMatchIn(it.value) }.keys }
-    }
+    /** Turkish categories that are shown: the user's choice, or all TR categories */
+    fun trAllowed(cats: Map<String, String>, chosen: Set<String>?): Set<String> =
+        chosen ?: trCategories(cats).keys
+
+    private val seriesCat = Regex("D[İI]Z[İI]|SER[İI]E|SERIEN|STAFFEL|SEZON|7/24")
 
     private fun categories(a: Account, series: Boolean): Map<String, String> {
         val map = LinkedHashMap<String, String>()
@@ -167,7 +172,7 @@ object Xtream {
         val keep = LIMIT * 4
         // min-heap on (added, id): the oldest of the kept items is on top
         val cmp = compareBy<Item>({ it.added }, { it.id })
-        val heaps = mapOf("tr" to PriorityQueue(keep + 1, cmp), "de" to PriorityQueue(keep + 1, cmp))
+        val heaps = listOf("tr", "de", "tr-ep", "de-ep").associateWith { PriorityQueue(keep + 1, cmp) }
         var anyDate = false
 
         get(api(a, if (series) "get_series" else "get_vod_streams")).use { r ->
@@ -198,8 +203,10 @@ object Xtream {
                 // Turkish row: only the chosen (domestic) categories
                 if (lang == "tr" && cat !in trOk) continue
                 if (date > 0) anyDate = true
-                val heap = heaps.getValue(lang)
-                heap.add(Item(series, id, name.trim(), img, date, rating, catName, lang))
+                // episodes in film categories ("Susuz Yaz 1. Bölüm", "S01E03", category "DİZİLER") go to the series
+                val ep = !series && (Titles.isEpisode(name) || seriesCat.containsMatchIn(catName.uppercase(java.util.Locale.ROOT)))
+                val heap = heaps.getValue(if (ep) "$lang-ep" else lang)
+                heap.add(Item(series, id, name.trim(), img, date, rating, catName, lang, ep))
                 if (heap.size > keep) heap.poll()
             }
         }
@@ -208,7 +215,8 @@ object Xtream {
             // Provider without dates: the highest IDs are the newest
             val sorted = if (anyDate) heap.sortedWith(cmp).reversed() else heap.sortedByDescending { it.id }
             val seen = HashSet<String>()
-            sorted.filter { seen.add(Titles.norm(Titles.display(it.name))) }.take(LIMIT).let { out.addAll(it) }
+            sorted.filter { seen.add(Titles.norm(if (it.ep || it.series) Titles.show(it.name) else Titles.display(it.name))) }
+                .take(LIMIT).let { out.addAll(it) }
         }
         return out
     }

@@ -44,10 +44,10 @@ class SettingsActivity : AppCompatActivity() {
         entry("Gefundenen Titel direkt öffnen", if (st.autoOpen) "An – TiviMate öffnet den Treffer" else "Aus – Treffer wird nur markiert") {
             st.autoOpen = !st.autoOpen; build()
         }
-        entry("Türkische Film-Kategorien", if (st.trCats(false) == null) "Automatisch: nur yerli" else "${st.trCats(false)!!.size} ausgewählt") {
+        entry("Türkische Film-Kategorien", if (st.trCats(false) == null) "Alle TR-Kategorien" else "${st.trCats(false)!!.size} ausgewählt") {
             startActivity(Intent(this, TrCategoriesActivity::class.java).putExtra("series", false))
         }
-        entry("Türkische Serien-Kategorien", if (st.trCats(true) == null) "Automatisch: nur yerli" else "${st.trCats(true)!!.size} ausgewählt") {
+        entry("Türkische Serien-Kategorien", if (st.trCats(true) == null) "Alle TR-Kategorien" else "${st.trCats(true)!!.size} ausgewählt") {
             startActivity(Intent(this, TrCategoriesActivity::class.java).putExtra("series", true))
         }
         entry("Erwachsenen-Kategorien ausblenden", if (st.hideAdult) "An" else "Aus") {

@@ -11,7 +11,7 @@ import com.kerim.infoiptv.InfoApp
 import com.kerim.infoiptv.data.Xtream
 import kotlinx.coroutines.launch
 
-/** Choose which Turkish categories appear in the Turkish row (default: only domestic / yerli) */
+/** Choose which Turkish categories appear in the Turkish row (default: all TR categories) */
 class TrCategoriesActivity : AppCompatActivity() {
     private var series = false
     private lateinit var list: LinearLayout
@@ -44,7 +44,7 @@ class TrCategoriesActivity : AppCompatActivity() {
             list.addView(tv("Mit OK an- und abhaken. Nur angehakte Kategorien erscheinen bei den türkischen ${if (series) "Serien" else "Filmen"}.",
                 15f, C.mut, lines = 0).apply { setPadding(0, dp(8), 0, dp(12)) })
             val auto = list.childCount
-            list.addView(row("↺  Automatisch (nur yerli)", InfoApp.store.trCats(series) == null) {
+            list.addView(row("↺  Alle TR-Kategorien", InfoApp.store.trCats(series) == null) {
                 InfoApp.store.setTrCats(series, null); MainActivity.changed = true; load()
             })
             for ((id, name) in tr) {

@@ -32,14 +32,25 @@ object Titles {
 
     /** For the YouTube search: title only – no years, no ratings like "5.2" */
     fun searchTitle(raw: String): String =
-        display(raw).replace(Regex("\\b(19|20)\\d\\d\\b")) { m -> if (m.value.toInt() <= 2030) " " else m.value }.replace(Regex("\\b\\d+[.,]\\d+\\b"), " ")
+        (if (isEpisode(raw)) show(raw) else display(raw)).replace(Regex("\\b(19|20)\\d\\d\\b")) { m -> if (m.value.toInt() <= 2030) " " else m.value }.replace(Regex("\\b\\d+[.,]\\d+\\b"), " ")
             .replace(Regex("\\s{2,}"), " ").trim().trim('-', ':', ' ').ifBlank { display(raw) }
+
+    private val epRx = Regex("(\\d+\\s*\\.?\\s*B[öo]l[üu]m|\\bS\\d{1,2}\\s*E\\d{1,3}\\b|\\bFolge\\s*\\d+|\\bEpisode\\s*\\d+|\\b\\d+\\s*\\.?\\s*Sezon)", RegexOption.IGNORE_CASE)
+
+    fun isEpisode(raw: String) = epRx.containsMatchIn(raw)
+
+    /** Name of the show: "Susuz Yaz 1. Bölüm 01.12.2026" → "Susuz Yaz" */
+    fun show(raw: String): String {
+        val d = display(raw)
+        val m = epRx.find(d) ?: return d
+        return d.substring(0, m.range.first).trim().trim('-', ':', ' ').ifBlank { d }
+    }
 
     fun year(raw: String): String = year.find(raw)?.value ?: ""
 
     /** What goes into the search field: the main title without subtitle extras, max. 40 chars */
     fun query(raw: String): String {
-        val d = display(raw)
+        val d = if (isEpisode(raw)) show(raw) else display(raw)
         return if (d.length <= 40) d else d.substring(0, 40).substringBeforeLast(' ')
     }
 
