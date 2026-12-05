@@ -43,7 +43,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
 
     packaging {
-        resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/**") }
+        resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/**", "META-INF/LICENSE*", "META-INF/NOTICE*") }
     }
 
     lint {
@@ -62,5 +62,10 @@ dependencies {
     implementation("io.coil-kt:coil:2.7.0")
     implementation("com.google.zxing:core:3.5.3")
     // own ADB connection to the stick (replaces typing commands in Termux)
-    implementation("dev.mobile:dadb:1.2.9")
+    implementation("dev.mobile:dadb:1.2.9") {
+        // its published POM wrongly drags test libraries along
+        exclude(group = "org.junit.platform"); exclude(group = "org.junit.jupiter"); exclude(group = "org.junit.vintage")
+        exclude(group = "junit"); exclude(group = "org.opentest4j"); exclude(group = "org.apiguardian")
+        exclude(group = "org.graalvm.buildtools"); exclude(group = "org.hamcrest")
+    }
 }
