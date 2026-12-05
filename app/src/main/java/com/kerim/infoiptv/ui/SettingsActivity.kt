@@ -36,10 +36,10 @@ class SettingsActivity : AppCompatActivity() {
         val st = InfoApp.store
         list.addView(tv("Einstellungen", 28f, C.txt, true).apply { setPadding(0, 0, 0, dp(16)) })
 
-        TiviMateService.selfEnable(this)
         val on = TiviMateService.isEnabled(this)
         entry("TiviMate-Suche (Bedienungshilfe)", (if (on) "Eingeschaltet" else "Aus – zum Einschalten drücken") + (if (TiviMateService.canSelfEnable(this)) " · schaltet sich selbst ein" else ""), if (on) C.good else C.warn) {
-            Access.guide(this)
+            if (on) Toast.makeText(this, "Ist schon eingeschaltet.", Toast.LENGTH_SHORT).show()
+            else Access.ensure(this, true) { ok -> runOnUiThread { if (!ok) Access.guide(this) else build() } }
         }
         entry("Gefundenen Titel direkt öffnen", if (st.autoOpen) "An – TiviMate öffnet den Treffer" else "Aus – Treffer wird nur markiert") {
             st.autoOpen = !st.autoOpen; build()

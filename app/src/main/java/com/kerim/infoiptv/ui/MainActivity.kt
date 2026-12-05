@@ -62,7 +62,7 @@ class MainActivity : AppCompatActivity() {
             background = focusBg(this@MainActivity, C.panel, 6)
             setPadding(dp(14), dp(10), dp(14), dp(10))
             visibility = View.GONE
-            setOnClickListener { Access.guide(this@MainActivity) }
+            setOnClickListener { Access.ensure(this@MainActivity, true) { runOnUiThread { refreshHint() } } }
         }
         body.addView(hint, lp(MATCH, WRAP).apply { topMargin = dp(14) })
 
@@ -106,12 +106,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshHeader() {
-        TiviMateService.selfEnable(this)
+        if (TiviMateService.isInstalled(this) && InfoApp.store.account != null)
+            Access.ensure(this, false) { runOnUiThread { refreshHint() } }
         val st = InfoApp.store
         abo.text = buildString {
             if (st.expDate > 0) append("Abo gültig bis ${date(st.expDate)}")
             else if (st.account != null) append("Abo ohne Ablaufdatum")
         }
+        refreshHint()
+    }
+
+    private fun refreshHint() {
         hint.visibility = when {
             !TiviMateService.isInstalled(this) -> { hint.text = "TiviMate ist auf diesem Gerät nicht installiert."; View.VISIBLE }
             !TiviMateService.isEnabled(this) -> { hint.text = "TiviMate-Suche ist noch nicht eingeschaltet – hier drücken zum Einrichten"; View.VISIBLE }

@@ -1,6 +1,10 @@
 package com.kerim.infoiptv.update
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.pm.PackageInstaller
+import android.widget.Toast
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -78,7 +82,12 @@ object Updater {
         } catch (e: Exception) { null }
     }
 
-    /** false = the user first has to allow installing apps (settings screen was opened) */
+    /**
+     * Installs with the PackageInstaller session API (the same way app stores do).
+     * Apps installed like this do not get Android's "restricted settings" lock,
+     * so the accessibility service keeps working after updates.
+     * false = the user first has to allow installing apps (settings screen was opened)
+     */
     fun install(act: Activity, f: File): Boolean {
         if (Build.VERSION.SDK_INT >= 26 && !act.packageManager.canRequestPackageInstalls()) {
             try {
@@ -88,11 +97,56 @@ object Updater {
             }
             return false
         }
+        return try {
+            val pi = act.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            params.setAppPackageName(act.packageName)
+            if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            val id = pi.createSession(params)
+            pi.openSession(id).use { s ->
+                s.openWrite("app.apk", 0, f.length()).use { out ->
+                    f.inputStream().use { it.copyTo(out, 65536) }
+                    s.fsync(out)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val cb = PendingIntent.getBroadcast(act, id, Intent(act, InstallReceiver::class.java), flags)
+                s.commit(cb.intentSender)
+            }
+            true
+        } catch (e: Exception) {
+            installLegacy(act, f)
+        }
+    }
+
+    /** Old way (only if the session API fails) */
+    private fun installLegacy(act: Activity, f: File): Boolean {
         val uri = FileProvider.getUriForFile(act, "${act.packageName}.files", f)
         val i = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try { act.startActivity(i); true } catch (e: Exception) { false }
+    }
+}
+
+/** Status of the session install: shows Android's confirmation dialog when needed */
+class InstallReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                              else intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                confirm?.let {
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try { ctx.startActivity(it) } catch (_: Exception) {}
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> {}
+            else -> {
+                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unbekannter Fehler"
+                Toast.makeText(ctx, "Update fehlgeschlagen: $msg", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 }

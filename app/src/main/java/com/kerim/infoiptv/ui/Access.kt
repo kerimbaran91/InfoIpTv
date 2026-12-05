@@ -6,12 +6,59 @@ import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import com.kerim.infoiptv.access.AdbFix
 import com.kerim.infoiptv.access.TiviMateService
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.kerim.infoiptv.data.Item
 import com.kerim.infoiptv.data.Titles
 import java.net.URLEncoder
 
 object Access {
+    private var autoTried = false
+    private var running = false
+
+    /**
+     * Makes sure the TiviMate search is switched on – without Termux:
+     * 1. switch on by itself (WRITE_SECURE_SETTINGS), 2. if Android removes it again (lock after updates),
+     * lift the lock through the stick's own ADB, then switch on again.
+     */
+    fun ensure(act: Activity, manual: Boolean, onDone: ((Boolean) -> Unit)? = null) {
+        if (TiviMateService.isEnabled(act)) { onDone?.invoke(true); return }
+        if (running || (!manual && autoTried)) { onDone?.invoke(false); return }
+        autoTried = true; running = true
+        val app = act.applicationContext
+        com.kerim.infoiptv.InfoApp.appScope.launch {
+            try {
+                TiviMateService.selfEnable(app)
+                delay(1500)
+                if (TiviMateService.isEnabled(app)) { onDone?.invoke(true); return@launch }
+                val front = ActivityTracker.visible() ?: act
+                val dlg = AlertDialog.Builder(front)
+                    .setTitle("TiviMate-Suche wird eingerichtet…")
+                    .setMessage("Falls am Fernseher „USB-Debugging zulassen?“ erscheint:\nHaken bei „Immer zulassen“ setzen und OK drücken.\n\nDas ist nur einmal nötig.")
+                    .setCancelable(false)
+                    .show()
+                val r = AdbFix.run(app)
+                TiviMateService.selfEnable(app)
+                delay(1500)
+                try { dlg.dismiss() } catch (_: Exception) {}
+                val ok = TiviMateService.isEnabled(app)
+                if (!ok) {
+                    val why = (r as? AdbFix.Result.Failed)?.why ?: "Android hat die Bedienungshilfe wieder ausgeschaltet"
+                    AlertDialog.Builder(ActivityTracker.visible() ?: act)
+                        .setTitle("TiviMate-Suche ist noch aus")
+                        .setMessage("Automatisches Einschalten hat nicht geklappt ($why).\n\n" +
+                            "Bitte prüfen: Einstellungen → System → Entwickleroptionen → „USB-Debugging“ muss an sein. " +
+                            "Danach in Info IpTv unter Einstellungen auf „TiviMate-Suche“ drücken.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                } else Toast.makeText(app, "TiviMate-Suche ist eingeschaltet.", Toast.LENGTH_SHORT).show()
+                onDone?.invoke(ok)
+            } finally { running = false }
+        }
+    }
+
     /** One-time guide for switching on the accessibility service */
     fun guide(act: Activity) {
         AlertDialog.Builder(act)
@@ -22,10 +69,7 @@ object Access {
                 "2. „Info IpTv – TiviMate-Suche“ auswählen.\n" +
                 "3. Einschalten und mit „OK“ bzw. „Zulassen“ bestätigen.\n" +
                 "4. Zweimal Zurück drücken.\n\n" +
-                "Springt der Schalter sofort wieder auf aus? Dann einmalig per ADB:\n" +
-                "adb shell appops set com.kerim.infoiptv ACCESS_RESTRICTED_SETTINGS allow\n" +
-                "adb shell pm grant com.kerim.infoiptv android.permission.WRITE_SECURE_SETTINGS\n" +
-                "Danach schaltet Info IpTv die Suche selbst ein – auch nach Updates."
+                "Springt der Schalter sofort wieder auf aus? Dann „USB-Debugging“ in den Entwickleroptionen einschalten und in Info IpTv unter Einstellungen auf „TiviMate-Suche“ drücken – die App richtet es dann selbst ein."
             )
             .setPositiveButton("Bedienungshilfen öffnen") { _, _ -> openSettings(act) }
             .setNeutralButton("App-Info") { _, _ ->
@@ -49,10 +93,11 @@ object Access {
         if (!TiviMateService.isInstalled(act)) {
             Toast.makeText(act, "TiviMate ist nicht installiert.", Toast.LENGTH_LONG).show(); return
         }
-        TiviMateService.selfEnable(act)
-        if (!TiviMateService.isEnabled(act)) { guide(act); return }
-        if (!TiviMateService.open(act, item))
-            Toast.makeText(act, "TiviMate konnte nicht geöffnet werden.", Toast.LENGTH_LONG).show()
+        ensure(act, true) { ok ->
+            if (!ok) return@ensure
+            if (!TiviMateService.open(act, item))
+                Toast.makeText(act, "TiviMate konnte nicht geöffnet werden.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private val players = listOf(

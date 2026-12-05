@@ -42,6 +42,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
+    packaging {
+        resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/**") }
+    }
+
     lint {
         abortOnError = false
         checkReleaseBuilds = false
@@ -57,4 +61,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil:2.7.0")
     implementation("com.google.zxing:core:3.5.3")
+    // own ADB connection to the stick (replaces typing commands in Termux)
+    implementation("dev.mobile:dadb:1.2.9")
 }
