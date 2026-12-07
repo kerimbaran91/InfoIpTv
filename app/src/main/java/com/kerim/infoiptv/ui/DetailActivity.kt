@@ -16,8 +16,13 @@ import com.kerim.infoiptv.InfoApp
 import com.kerim.infoiptv.data.Details
 import com.kerim.infoiptv.data.Item
 import com.kerim.infoiptv.data.Titles
+import com.kerim.infoiptv.data.Tmdb
 import com.kerim.infoiptv.data.Xtream
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 class DetailActivity : AppCompatActivity() {
@@ -29,6 +34,8 @@ class DetailActivity : AppCompatActivity() {
     private lateinit var people: TextView
     private lateinit var backdrop: ImageView
     private lateinit var trailerBtn: TextView
+    /** Official German/Turkish trailer from TMDB, when the provider has none */
+    private var tmdbHit: Deferred<Tmdb.TrailerHit?>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,7 +73,7 @@ class DetailActivity : AppCompatActivity() {
         val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(20), 0, dp(4)) }
         val openBtn = button("In TiviMate öffnen") { Access.openInTiviMate(this, item) }
         btns.addView(openBtn, lp(WRAP, WRAP).apply { rightMargin = dp(12) })
-        trailerBtn = button("Trailer") { Access.trailer(this, details?.trailer ?: "", item, details?.title ?: "") }
+        trailerBtn = button("Trailer") { onTrailer() }
         btns.addView(trailerBtn, lp(WRAP, WRAP))
         col.addView(btns)
 
@@ -83,6 +90,32 @@ class DetailActivity : AppCompatActivity() {
         openBtn.requestFocus()
 
         load()
+    }
+
+    /** No trailer from the provider: look for the official one on TMDB (German, or Turkish for Turkish titles) */
+    private suspend fun findTmdbTrailer(d: Details) {
+        val key = InfoApp.store.tmdbKey
+        if (key.isBlank()) return
+        val title = Titles.searchTitle(if (item.lang == "tr") item.name else d.title.ifBlank { item.name })
+        val year = d.year.ifBlank { Titles.year(item.name) }
+        val job = lifecycleScope.async(Dispatchers.IO) {
+            try { Tmdb.trailer(key, if (item.ep) "" else d.tmdbId, title, year, item.series || item.ep, item.lang) } catch (e: Exception) { null }
+        }
+        tmdbHit = job
+        val hit = job.await()
+        if (hit != null && hit.videoId.isNotEmpty()) trailerBtn.text = "Trailer"
+    }
+
+    private fun onTrailer() {
+        val d = details
+        val provider = d?.trailer ?: ""
+        if (provider.isNotEmpty()) { Access.trailer(this, provider, item, d?.title ?: ""); return }
+        lifecycleScope.launch {
+            val hit = tmdbHit?.let { withTimeoutOrNull(5_000) { it.await() } }
+            // German search with the German title from TMDB (the provider often has the English one)
+            val title = hit?.title?.takeIf { it.isNotBlank() } ?: d?.title ?: ""
+            Access.trailer(this@DetailActivity, hit?.videoId ?: "", item, title)
+        }
     }
 
     private fun baseMeta(): String = listOf(
@@ -115,6 +148,7 @@ class DetailActivity : AppCompatActivity() {
                 if (d.backdrop.isNotBlank()) backdrop.load(d.backdrop) { crossfade(true) }
                 else if (item.cover.isNotBlank()) backdrop.load(item.cover) { crossfade(true) }
                 trailerBtn.text = if (d.trailer.isNotEmpty()) "Trailer" else "Trailer suchen"
+                if (d.trailer.isEmpty()) findTmdbTrailer(d)
             } catch (e: Exception) {
                 plot.text = "Details konnten nicht geladen werden."
                 trailerBtn.text = "Trailer suchen"

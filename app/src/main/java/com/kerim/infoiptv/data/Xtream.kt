@@ -53,7 +53,8 @@ data class Details(
     val backdrop: String,
     val trailer: String,      // YouTube video id or ""
     val extra: String,        // series: "3 Staffeln · 24 Folgen"
-    val title: String = ""    // title from the details (often the German one), "" = unknown
+    val title: String = "",   // title from the details (often the German one), "" = unknown
+    val tmdbId: String = ""   // TMDB number from the provider, "" = unknown
 )
 
 class NotXtream : Exception("Kein Xtream-Zugang")
@@ -369,7 +370,8 @@ object Xtream {
                 trailer = youtubeId(info.optString("youtube_trailer")),
                 extra = extra,
                 title = (o.optJSONObject("movie_data")?.optString("name")?.takeIf { t -> t.isNotBlank() && t != "null" }
-                    ?: info.optString("name")).clean().let { t -> if (t == "null") "" else t }
+                    ?: info.optString("name")).clean().let { t -> if (t == "null") "" else t },
+                tmdbId = (info.optString("tmdb_id").ifBlank { info.optString("tmdb") }).clean().takeIf { t -> t.toLongOrNull() != null } ?: ""
             )
         }
     }
