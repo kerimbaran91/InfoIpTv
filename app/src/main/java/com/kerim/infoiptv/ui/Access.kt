@@ -105,13 +105,17 @@ object Access {
 
     /**
      * Trailer: Android decides which app opens it (like TiviMate does).
+     * Uses the YouTube app links (vnd.youtube / youtube://search) and not https links:
+     * the YouTube app owns the https links on Android TV, so Android would never ask.
      * The default app chosen once with "Immer" (e.g. SmartTube+) is used, otherwise Android asks.
      */
     fun trailer(act: Activity, videoId: String, item: Item, detailTitle: String = "") {
-        val uri: Uri
+        val appUri: Uri
+        val webUri: Uri
         var query: String? = null
         if (videoId.isNotEmpty()) {
-            uri = Uri.parse("https://www.youtube.com/watch?v=$videoId")
+            appUri = Uri.parse("vnd.youtube://$videoId")
+            webUri = Uri.parse("https://www.youtube.com/watch?v=$videoId")
         } else {
             // the provider has no trailer: search YouTube for it
             query = if (item.lang == "tr") {
@@ -122,17 +126,19 @@ object Access {
                 val t = Titles.searchTitle(detailTitle).takeIf { detailTitle.isNotBlank() && it.length >= 2 } ?: Titles.searchTitle(item.name)
                 "$t deutscher Trailer"
             }
-            uri = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))
+            appUri = Uri.parse("youtube://search/?query=" + Uri.encode(query))
+            webUri = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))
         }
         // Let Android choose: the default app, or the "open with" question
-        try { act.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (e: Exception) { }
-        // Nothing handles the link: the YouTube app's own search as a fallback
+        try { act.startActivity(Intent(Intent.ACTION_VIEW, appUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (e: Exception) { }
+        // Nothing handles the app link: the YouTube app as before
         for (p in youtubes) if (installed(act, p)) {
             if (query != null) {
                 try { act.startActivity(Intent(Intent.ACTION_SEARCH).setPackage(p).putExtra("query", query)); return } catch (e: Exception) { }
             }
-            try { act.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(p)); return } catch (e: Exception) { }
+            try { act.startActivity(Intent(Intent.ACTION_VIEW, webUri).setPackage(p)); return } catch (e: Exception) { }
         }
+        try { act.startActivity(Intent(Intent.ACTION_VIEW, webUri)); return } catch (e: Exception) { }
         Toast.makeText(act, "Keine App für YouTube gefunden (SmartTube oder YouTube).", Toast.LENGTH_LONG).show()
     }
 }
