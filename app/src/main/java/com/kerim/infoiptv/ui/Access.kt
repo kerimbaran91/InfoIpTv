@@ -99,30 +99,15 @@ object Access {
         }
     }
 
-    private val smartTubes = listOf(
-        "org.smarttube.stable", "org.smarttube.beta", "app.smarttube", "app.smarttube.fdroid",
-        "com.teamsmart.videomanager.tv", "com.liskovsoft.smarttubetv.beta", "com.liskovsoft.smarttubetv"
-    )
     private val youtubes = listOf("com.google.android.youtube.tv", "com.google.android.youtube")
 
     private fun installed(act: Activity, pkg: String) = try { act.packageManager.getPackageInfo(pkg, 0); true } catch (e: Exception) { false }
 
-    /** SmartTube, whatever package name the installed version has */
-    private fun smartTube(act: Activity): String? {
-        smartTubes.firstOrNull { installed(act, it) }?.let { return it }
-        return try {
-            act.packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ")), 0)
-                .firstOrNull { ri ->
-                    val p = ri.activityInfo.packageName.lowercase()
-                    p.contains("smarttube") || p.contains("teamsmart") ||
-                        ri.loadLabel(act.packageManager).toString().contains("SmartTube", true)
-                }?.activityInfo?.packageName
-        } catch (e: Exception) { null }
-    }
-
-    /** Trailer in SmartTube (if installed), otherwise in the YouTube app */
+    /**
+     * Trailer: Android decides which app opens it (like TiviMate does).
+     * The default app chosen once with "Immer" (e.g. SmartTube+) is used, otherwise Android asks.
+     */
     fun trailer(act: Activity, videoId: String, item: Item, detailTitle: String = "") {
-        val st = smartTube(act)
         val uri: Uri
         var query: String? = null
         if (videoId.isNotEmpty()) {
@@ -139,16 +124,15 @@ object Access {
             }
             uri = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))
         }
-        if (st != null) {
-            try { act.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(st).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (e: Exception) { }
-        }
+        // Let Android choose: the default app, or the "open with" question
+        try { act.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (e: Exception) { }
+        // Nothing handles the link: the YouTube app's own search as a fallback
         for (p in youtubes) if (installed(act, p)) {
             if (query != null) {
                 try { act.startActivity(Intent(Intent.ACTION_SEARCH).setPackage(p).putExtra("query", query)); return } catch (e: Exception) { }
             }
             try { act.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(p)); return } catch (e: Exception) { }
         }
-        try { act.startActivity(Intent(Intent.ACTION_VIEW, uri)); return } catch (e: Exception) { }
         Toast.makeText(act, "Keine App für YouTube gefunden (SmartTube oder YouTube).", Toast.LENGTH_LONG).show()
     }
 }
